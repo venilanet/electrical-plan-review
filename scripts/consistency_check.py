@@ -199,7 +199,7 @@ def check_b(root: Path, rep: Report) -> None:
             if "公告废止清单" in hs or "公告" in hs or "平台" in hs:
                 upgraded.append(i)
     rep.add("B", "无「仅核公告/废止关系却升级为条文已核实」", not upgraded,
-            f"错误升级 {len(upgraded)} 条；本包不含规范正文，已核实原文应为 0 条",
+            f"错误升级 {len(upgraded)} 条；本包不含精校规范原文，已核实原文应为 0 条",
             loc=CSV_PATH + ":" + ",".join(map(str, upgraded[:6])),
             fix="把字段 B 改回「已核实官方公告」或「仅核实废止关系」")
 
@@ -229,6 +229,34 @@ def check_b(root: Path, rep: Report) -> None:
     rep.add("B", "规范库.md 已写明可信度闸门与两个字段定义",
             "字段 A" in lib and "字段 B" in lib and "已核实原文" in lib and "硬闸门" in lib,
             loc="references/规范库.md")
+
+    # 内置 359 条强条条文库：条文级摘录不得被当作精校条文原文
+    LIB_PATH = "references/data/强条条文库.csv"
+    lp = root / LIB_PATH
+    lib_rows: list[dict] = []
+    if lp.is_file():
+        lib_rows = list(csv.DictReader(
+            lp.read_text(encoding="utf-8-sig", newline="").splitlines(keepends=True)))
+    rep.add("B", "内置强条条文库存在且为 359 条", len(lib_rows) == 359,
+            f"实为 {len(lib_rows)} 条", loc=LIB_PATH,
+            fix="恢复强条条文库.csv（359 条 GB 55xxx 条文级索引）")
+    if lib_rows:
+        lf = list(lib_rows[0].keys())
+        rep.add("B", "条文库双状态字段与核对入口齐全",
+                all(k in lf for k in ("规范现行状态", "条文核实状态", "官方核对入口", "文本完整性")),
+                f"共 {len(lf)} 列", loc=LIB_PATH, fix="补齐字段")
+        bad_enum = [i for i, r in enumerate(lib_rows, 2)
+                    if r.get("规范现行状态") not in SPEC_ENUM
+                    or r.get("条文核实状态") not in CLAUSE_ENUM]
+        rep.add("B", "条文库状态值符合枚举", not bad_enum,
+                f"越界 {len(bad_enum)} 条",
+                loc=LIB_PATH + ":" + ",".join(map(str, bad_enum[:6])),
+                fix="按规范库.md 第二节枚举修正")
+        original = [i for i, r in enumerate(lib_rows, 2)
+                    if r.get("条文核实状态") == "已核实原文"]
+        rep.add("B", "条文级摘录未被当作精校原文（已核实原文应为 0 条）", not original,
+                f"异常升级 {len(original)} 条；本包不含精校条文原文",
+                loc=LIB_PATH, fix="改回「待核原书」或「已核实官方公告」")
 
 
 # ---------------------------------------------------------------- C 结构化意见证据
