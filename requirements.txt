@@ -1,0 +1,10 @@
+# 核心：转曲矢量 PDF 诊断与分区渲染
+PyMuPDF>=1.23.0
+# 核心：审查意见单 Markdown → 可填写 Excel
+openpyxl>=3.1.0
+# 可选：读取自备 .doc 意见单（HTML 伪装 / OLE2 / 纯文本）
+beautifulsoup4>=4.12.0
+lxml>=4.9.0
+olefile>=0.47
+# 可选：读取自备 .xls 计算书（脚本本身不强依赖）
+# xlrd>=2.0.1

@@ -1,0 +1,229 @@
+# -*- coding: utf-8 -*-
+"""安装自检：结构、链接、脚本语法、依赖、敏感信息，并可选跑一次冒烟测试。
+
+用法：
+    python scripts/verify_install.py            # 完整自检 + 冒烟
+    python scripts/verify_install.py --no-smoke  # 只做静态检查
+
+退出码 0 = 全部通过；非 0 = 有 FAIL 项，请按提示修复。
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import importlib.util
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPTS = ROOT / "scripts"
+
+REQUIRED_FILES = [
+    "SKILL.md", "README.md", "LICENSE", "requirements.txt", "CHANGELOG.md",
+    "assets/意见单模板-B.md", "assets/意见单模板-A.md",
+    "assets/电气专业审查意见单-空白模板.md",
+    "references/00-导航.md", "references/审查要点.md", "references/审查要点-细化.md",
+    "references/项目类型映射.md", "references/强条索引.md", "references/规范库.md",
+    "references/旧规范禁用清单.md", "references/意见归类.md",
+    "references/意见单规范.md", "references/意见措辞.md", "references/条文回链.md",
+    "references/强条清单接入.md", "references/载流量核查.md",
+    "references/常见问题审查清单.md",
+    "references/data/规范主库.csv", "references/data/开关导线匹配表-示例.csv",
+    "references/data/载流量修正-示例.csv", "references/data/强条清单-模板.csv",
+    "references/data/README.md",
+    "scripts/render_vector_pdf.py", "scripts/build_opinion_xlsx.py",
+    "scripts/ingest_opinions.py", "scripts/verify_install.py",
+    "examples/示例-审查意见单.md", "examples/示例-依据明细.md", "examples/README.md",
+]
+
+DEPS = ["fitz", "openpyxl", "bs4", "lxml", "olefile"]
+
+# 隐私扫描只写通用模式，绝不写入任何具体人名、账号、编号或本机路径。
+# 如需追加本机专属词，请在 scripts/private_patterns.txt 自行填写（该文件已被 .gitignore 忽略）。
+BANNED_COMMON = re.compile(
+    r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}"
+    r"|(?<!\d)1[3-9]\d{9}(?!\d)"
+    r"|(?<!\d)\d{15,}(?!\d)"
+    r"|BEGIN [A-Z ]*PRIVATE KEY"
+    r"|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}"
+    r"|access_token\s*[:=]|refresh_token\s*[:=]|client_secret\s*[:=]",
+    re.I,
+)
+BANNED_ABS = re.compile(r"[A-Za-z]:\\|/Users/[A-Za-z0-9_.-]+/|/home/[A-Za-z0-9_.-]+/")
+
+
+def extra_patterns() -> list[re.Pattern]:
+    p = SCRIPTS / "private_patterns.txt"
+    if not p.is_file():
+        return []
+    out = []
+    for line in p.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line and not line.startswith("#"):
+            try:
+                out.append(re.compile(line, re.I))
+            except re.error:
+                pass
+    return out
+
+LINK = re.compile(r"(?<![\w/.-])((?:references|assets|scripts|examples)/[\w./一-龥-]+)")
+
+# 文档里以「可选自备」身份出现的路径，缺省属正常状态，不算断链
+OPTIONAL_TARGETS = {
+    "references/data/强条清单.csv",
+    "references/data/_private/",
+    "scripts/private_patterns.txt",
+}
+
+results: list[tuple[str, bool, str]] = []
+
+
+def check(name: str, ok: bool, detail: str = "") -> None:
+    results.append((name, bool(ok), detail))
+
+
+def static_checks() -> None:
+    missing = [f for f in REQUIRED_FILES if not (ROOT / f).is_file()]
+    check("必需文件齐全", not missing, "缺失：" + ", ".join(missing) if missing else f"{len(REQUIRED_FILES)} 个")
+
+    sk = (ROOT / "SKILL.md").read_text(encoding="utf-8")
+    check("SKILL.md frontmatter", sk.startswith("---\n") and "\nname:" in sk[:400]
+          and "\ndescription:" in sk[:2000], "")
+
+    # 语法检查
+    bad_syntax = []
+    for f in sorted(SCRIPTS.glob("*.py")):
+        try:
+            ast.parse(f.read_text(encoding="utf-8"), filename=str(f))
+        except SyntaxError as e:
+            bad_syntax.append(f"{f.name}: {e}")
+    check("脚本语法", not bad_syntax, "; ".join(bad_syntax))
+
+    # 包内链接检查
+    broken: list[str] = []
+    for f in sorted(ROOT.rglob("*.md")):
+        if ".git" in f.parts:
+            continue
+        for m in LINK.finditer(f.read_text(encoding="utf-8")):
+            target = m.group(1).rstrip(".,;`)：、")
+            if target in OPTIONAL_TARGETS:
+                continue
+            if target.endswith("/"):
+                p = ROOT / target
+            else:
+                p = ROOT / target
+            if not p.exists() and not any((ROOT / target).with_suffix(ext).exists()
+                                          for ext in (".md", ".py", ".csv")):
+                broken.append(f"{f.relative_to(ROOT)} -> {target}")
+    check("文档内相对链接", not broken, "; ".join(broken[:8]))
+
+    # 敏感信息扫描（跳过规则定义自身，避免模式字面量误报）
+    hits: list[str] = []
+    extra = extra_patterns()
+    for f in sorted(ROOT.rglob("*")):
+        if not f.is_file() or ".git" in f.parts or "__pycache__" in f.parts:
+            continue
+        if f.name in ("verify_install.py", "private_patterns.txt", "README.md"):
+            # README 与安装说明里的示例路径为通用占位符，单独豁免绝对路径检查
+            if f.name != "README.md":
+                continue
+        if f.suffix.lower() not in (".md", ".py", ".csv", ".txt", ".json", ".yml", ".yaml"):
+            continue
+        try:
+            text = f.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue
+        for i, line in enumerate(text.splitlines(), 1):
+            if BANNED_COMMON.search(line) or any(p.search(line) for p in extra):
+                hits.append(f"{f.relative_to(ROOT)}:{i} 敏感信息")
+            elif f.name != "README.md" and BANNED_ABS.search(line):
+                hits.append(f"{f.relative_to(ROOT)}:{i} 绝对路径")
+    check("无私有资料/绝对路径残留", not hits, "; ".join(hits[:8]))
+
+    # 依赖
+    status = {d: ("OK" if importlib.util.find_spec(d) else "MISSING") for d in DEPS}
+    miss = [d for d, s in status.items() if s == "MISSING"]
+    check("Python 依赖", True,
+          "全部可用" if not miss else "可选依赖缺失：" + ", ".join(miss) +
+          "（执行 pip install -r requirements.txt）")
+
+
+def smoke() -> dict[str, bool]:
+    out: dict[str, bool] = {}
+    with tempfile.TemporaryDirectory(prefix="epr-smoke-") as td:
+        tmp = Path(td)
+        # 1) 出单链路
+        xlsx = tmp / "smoke.xlsx"
+        r = subprocess.run(
+            [sys.executable, str(SCRIPTS / "build_opinion_xlsx.py"),
+             str(ROOT / "examples" / "示例-审查意见单.md"), str(xlsx), "--force"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace")
+        ok1 = r.returncode == 0 and xlsx.is_file() and "回读校验通过" in r.stdout
+        out["出单链路"] = ok1
+        if not ok1:
+            print("  build_opinion_xlsx 输出：", (r.stdout + r.stderr).strip()[:600])
+
+        # 2) 转曲 PDF 诊断 + 渲染（合成无文字层 PDF）
+        try:
+            import fitz
+            pdf = tmp / "vector_sample.pdf"
+            doc = fitz.open()
+            page = doc.new_page(width=420, height=297)
+            for i in range(6):
+                page.draw_rect(fitz.Rect(20 + i * 60, 30, 60 + i * 60, 120),
+                               color=(0, 0, 0), width=0.8)
+            for i in range(4):
+                page.draw_line(fitz.Point(20, 150 + i * 25),
+                               fitz.Point(400, 150 + i * 25), color=(0, 0, 0))
+            doc.save(str(pdf))
+            doc.close()
+
+            d = subprocess.run(
+                [sys.executable, str(SCRIPTS / "render_vector_pdf.py"),
+                 str(pdf), "--diagnose"],
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
+            ok_diag = d.returncode == 0 and "文字字符" in d.stdout
+            out["转曲诊断"] = ok_diag
+
+            render_out = tmp / "render"
+            r2 = subprocess.run(
+                [sys.executable, str(SCRIPTS / "render_vector_pdf.py"),
+                 str(pdf), "--page", "1", "--clip", "0.05,0.05,0.5,0.5",
+                 "--scale", "3.0", "--gray", "--out", str(render_out)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
+            pngs = list(render_out.glob("*.png")) if render_out.exists() else []
+            out["分区渲染"] = r2.returncode == 0 and len(pngs) == 1
+        except ImportError:
+            out["转曲诊断"] = False
+            out["分区渲染"] = False
+            print("  跳过转曲测试：未安装 PyMuPDF")
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="技能安装自检")
+    ap.add_argument("--no-smoke", action="store_true", help="跳过冒烟测试")
+    args = ap.parse_args()
+
+    static_checks()
+    if not args.no_smoke:
+        for name, ok in smoke().items():
+            check(f"冒烟 · {name}", ok)
+
+    print(f"\n=== electrical-plan-review 安装自检 @ {ROOT} ===")
+    passed = 0
+    for name, ok, detail in results:
+        flag = "PASS" if ok else "FAIL"
+        if ok:
+            passed += 1
+        print(f"[{flag}] {name}" + (f" — {detail}" if detail else ""))
+    total = len(results)
+    print(f"\n{passed}/{total} PASS")
+    return 0 if passed == total else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

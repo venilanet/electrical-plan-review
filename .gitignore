@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# 生成的产物（不入库）
+*.xlsx
+*.xls
+*_render/
+*.png
+*.jpg
+*.zip
+*.tar.gz
+
+# 自备私有资料（示例模板除外）
+references/data/强条清单.csv
+references/data/_private/
+scripts/private_patterns.txt
+.env
+.env.*
+!.env.example
+
+# 编辑器 / 系统
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

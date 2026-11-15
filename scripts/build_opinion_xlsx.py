@@ -1,0 +1,264 @@
+# -*- coding: utf-8 -*-
+"""按四段式四列表版式，把审查意见单 Markdown 转成可填写的 xlsx。
+
+用法：
+    python build_opinion_xlsx.py <意见单.md> [输出.xlsx] [--force] [--no-aigc]
+
+规则：
+- 不传输出路径时，写到 md 同目录的同名 .xlsx。
+- 目标已存在时默认自动加时间戳（不覆盖）；传 --force 则直接覆盖。
+- 默认写入「AI 辅助生成」标识（文档属性 + 出单说明 sheet），--no-aigc 可关闭。
+- 保存后自动用 openpyxl 回读，逐格与源 Markdown 比对，不一致直接报错。
+"""
+from __future__ import annotations
+
+import argparse
+import re
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+try:
+    import openpyxl
+except ImportError:
+    print("正在安装缺失依赖 openpyxl …", file=sys.stderr)
+    subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "openpyxl>=3.1.0"])
+    import openpyxl
+
+from openpyxl import Workbook
+from openpyxl.styles import Alignment, Border, Font, Side
+from openpyxl.worksheet.page import PageMargins
+
+AIGC_NOTE = (
+    "本意见单由 AI 辅助生成，须由具备相应资格的审查人员逐条复核、"
+    "按所在地规定完成标识与签章后方可使用；不构成法定施工图审查结论。"
+)
+
+
+def parse_args() -> argparse.Namespace:
+    ap = argparse.ArgumentParser(description="四段式四列审查意见单 Markdown → 可填写 xlsx")
+    ap.add_argument("src", help="意见单 .md 路径")
+    ap.add_argument("output", nargs="?", help="输出 .xlsx 路径；缺省为 md 同目录同名")
+    ap.add_argument("--force", action="store_true", help="目标已存在时直接覆盖，不加时间戳")
+    ap.add_argument("--no-aigc", action="store_true", help="不写入 AI 辅助生成标识")
+    return ap.parse_args()
+
+
+def xl_color(css_hex: str) -> str:
+    value = css_hex.removeprefix("#").upper()
+    if len(value) != 6:
+        raise ValueError(f"Expected #RRGGBB, got: {css_hex}")
+    return "FF" + value
+
+
+XL_BLACK = xl_color("#000000")
+XL_WHITE = xl_color("#FFFFFF")
+
+
+def parse_markdown(text: str) -> tuple[str, list[str], list[list[str]], list[tuple[str, str]]]:
+    lines = text.splitlines()
+    sheet_title = lines[0].lstrip("# ").strip() or "电气专业审查意见单"
+
+    table_rows: list[list[str]] = []
+    notes: list[tuple[str, str]] = []
+    in_notes = False
+    for line in lines:
+        if line.startswith("## 出单说明"):
+            in_notes = True
+            continue
+        if in_notes:
+            m = re.match(r"^-\s+\*\*(.+?)\*\*[：:]\s*(.*)$", line.strip())
+            if m:
+                notes.append((m.group(1).strip(),
+                              m.group(2).replace("**", "").replace("`", "").strip()))
+            continue
+        if not line.startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if all(re.fullmatch(r":?-{3,}:?", c) for c in cells if c):
+            continue
+        table_rows.append(cells)
+
+    if not table_rows:
+        raise SystemExit("源 Markdown 里没有找到四列表格")
+    header, body = table_rows[0], table_rows[1:]
+    if len(header) != 4 or any(len(r) != 4 for r in body):
+        bad = [i + 2 for i, r in enumerate(body) if len(r) != 4]
+        raise SystemExit(f"意见单表格列数不是 4（表头 {len(header)} 列，异常数据行 {bad}），请核对源 md")
+    return sheet_title, header, body, notes
+
+
+def build(src: Path, output: Path, *, aigc: bool) -> tuple[list[list[str]], Path]:
+    text = src.read_text(encoding="utf-8")
+    sheet_title, header, body, notes = parse_markdown(text)
+
+    if aigc:
+        notes.append(("生成方式", "AI 辅助生成（须人工复核）"))
+        notes.append(("免责声明", AIGC_NOTE))
+
+    thin = Side(style="thin", color=XL_BLACK)
+    medium = Side(style="medium", color=XL_BLACK)
+    FONT_BODY = Font(name="宋体", size=10.5, color=XL_BLACK)
+    FONT_BOLD = Font(name="宋体", size=10.5, bold=True, color=XL_BLACK)
+    FONT_HEAD = Font(name="宋体", size=11, bold=True, color=XL_BLACK)
+    FONT_TITLE = Font(name="黑体", size=18, bold=True, color=XL_BLACK)
+
+    wb = Workbook()
+    wb.properties.title = sheet_title
+    wb.properties.subject = "建筑电气施工图审查意见单"
+    if aigc:
+        wb.properties.keywords = "AI辅助生成;须人工复核;建筑电气;审查意见单"
+        wb.properties.description = AIGC_NOTE
+    ws = wb.active
+    ws.title = "审查意见单"
+    ws.sheet_properties.tabColor = XL_WHITE
+
+    TITLE_ROW, HEAD_ROW, DATA_START, LAST_COL = 1, 2, 3, 4
+    DATA_END = DATA_START + len(body) - 1
+
+    ws.merge_cells(start_row=TITLE_ROW, start_column=1, end_row=TITLE_ROW, end_column=LAST_COL)
+    tc = ws.cell(TITLE_ROW, 1, sheet_title)
+    tc.font = FONT_TITLE
+    tc.alignment = Alignment(horizontal="center", vertical="center")
+    ws.row_dimensions[TITLE_ROW].height = 34
+
+    for c, name in enumerate(header, 1):
+        cell = ws.cell(HEAD_ROW, c, name)
+        cell.font = FONT_HEAD
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.border = Border(left=thin, right=thin, top=medium, bottom=medium)
+    ws.row_dimensions[HEAD_ROW].height = 30
+
+    category_rows: list[int] = []
+    for i, row in enumerate(body):
+        r = DATA_START + i
+        is_cat = row[0] in ("一", "二", "三", "四")
+        if is_cat:
+            category_rows.append(r)
+        for c, raw in enumerate(row, 1):
+            val: object = raw
+            if not is_cat and c == 1 and raw.isdigit():
+                val = int(raw)
+            cell = ws.cell(r, c, val if val != "" else None)
+            cell.font = FONT_BOLD if is_cat else FONT_BODY
+            top_side = medium if (is_cat or r == DATA_START) else thin
+            cell.border = Border(left=thin, right=thin, top=top_side, bottom=thin)
+            if c == 1:
+                cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+            else:
+                cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+
+    for c in range(1, LAST_COL + 1):
+        cell = ws.cell(DATA_END, c)
+        cell.border = Border(left=thin, right=thin, top=cell.border.top, bottom=medium)
+
+    for col, width in {"A": 8, "B": 96, "C": 30, "D": 26}.items():
+        ws.column_dimensions[col].width = width
+    ws.freeze_panes = "B3"
+    ws.sheet_view.showGridLines = False
+    ws.print_area = f"A1:D{DATA_END}"
+    ws.print_title_rows = f"{TITLE_ROW}:{HEAD_ROW}"
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A3
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToWidth = 1
+    ws.page_setup.fitToHeight = 0
+    ws.page_margins = PageMargins(left=0.3, right=0.3, top=0.5, bottom=0.5,
+                                  header=0.2, footer=0.2)
+    ws.print_options.horizontalCentered = True
+    ws.oddFooter.center.text = "第 &P 页 / 共 &N 页"
+    ws.oddFooter.center.size = 9
+
+    # 第二张表：出单说明（非意见单正文）
+    ns = wb.create_sheet("出单说明")
+    ns.merge_cells("A1:B1")
+    nc = ns["A1"]
+    nc.value = "出单说明（非意见单正文）"
+    nc.font = FONT_TITLE
+    nc.alignment = Alignment(horizontal="center", vertical="center")
+    ns.row_dimensions[1].height = 32
+    for c, name in enumerate(("项目", "内容"), 1):
+        cell = ns.cell(2, c, name)
+        cell.font = FONT_HEAD
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+        cell.border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    for i, (key, val) in enumerate(notes, 3):
+        kc, vc = ns.cell(i, 1, key), ns.cell(i, 2, val)
+        kc.font, vc.font = FONT_BOLD, FONT_BODY
+        kc.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+        vc.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+        kc.border = vc.border = Border(left=thin, right=thin, top=thin, bottom=thin)
+    ns.column_dimensions["A"].width = 20
+    ns.column_dimensions["B"].width = 110
+    ns.freeze_panes = "A3"
+    ns.sheet_view.showGridLines = False
+    ns.page_setup.orientation = "landscape"
+    ns.sheet_properties.pageSetUpPr.fitToPage = True
+    ns.page_setup.fitToWidth = 1
+    ns.page_setup.fitToHeight = 0
+    ns.print_area = f"A1:B{max(2, 2 + len(notes))}"
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    wb.save(str(output))
+    return body, output
+
+
+def verify(output: Path, header: list[str], body: list[list[str]]) -> None:
+    """回读 xlsx，逐格与源 md 比对，并校验四段序号各自连续。"""
+    wb = openpyxl.load_workbook(str(output), data_only=True)
+    ws = wb["审查意见单"]
+    for c, name in enumerate(header, 1):
+        got = ws.cell(2, c).value
+        if got != name:
+            raise SystemExit(f"回读失败：表头第 {c} 列为 {got!r}，应为 {name!r}")
+    for i, row in enumerate(body, 3):
+        for c, raw in enumerate(row, 1):
+            expect: object = raw
+            if c == 1 and raw.isdigit():
+                expect = int(raw)
+            elif raw == "":
+                expect = None
+            got = ws.cell(i, c).value
+            if got != expect:
+                raise SystemExit(f"回读失败：{ws.title}!{ws.cell(i, c).coordinate} "
+                                 f"为 {got!r}，应为 {expect!r}")
+    # 四段序号连续性
+    seg = ""
+    seq = 0
+    for row in body:
+        if row[0] in ("一", "二", "三", "四"):
+            seg, seq = row[0], 0
+            continue
+        if row[0].isdigit():
+            seq += 1
+            if int(row[0]) != seq:
+                raise SystemExit(f"回读失败：{seg} 段序号不连续，应为 {seq}，实为 {row[0]}")
+    print(f"回读校验通过：{len(body)} 行 × 4 列，四段序号各自连续")
+
+
+def main() -> int:
+    args = parse_args()
+    src = Path(args.src).expanduser().resolve()
+    if not src.is_file():
+        raise SystemExit(f"找不到源意见单：{src}")
+    output = (Path(args.output).expanduser().resolve() if args.output
+              else src.with_suffix(".xlsx"))
+    if output.exists() and not args.force:
+        output = output.with_name(output.stem + "_" +
+                                  datetime.now().strftime("%Y%m%d_%H%M%S") + ".xlsx")
+        print(f"目标已存在且未指定 --force，改写到：{output.name}")
+
+    text = src.read_text(encoding="utf-8")
+    _, header, body, _ = parse_markdown(text)
+    build(src, output, aigc=not args.no_aigc)
+    verify(output, header, body)
+    print(f"OK -> {output}")
+    print(f"  主表：标题行 1 / 表头行 2 / 数据 3-{2 + len(body)}（{len(body)} 行）")
+    if not args.no_aigc:
+        print("  已写入 AI 辅助生成标识（文档属性 + 出单说明）")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
