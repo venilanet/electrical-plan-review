@@ -1,0 +1,643 @@
+# -*- coding: utf-8 -*-
+"""P0 一致性自检：历史归类口径、规范双状态字段、审查意见证据定位、未覆盖规则、适用时点闸门。
+
+纯标准库，无第三方依赖；可在任意普通 Python 环境运行。
+
+用法：
+    python scripts/consistency_check.py                 # 全量自检
+    python scripts/consistency_check.py --dates         # 只跑 3 个出图时点测试（表格输出）
+    python scripts/consistency_check.py --json          # 机器可读结果
+    python scripts/consistency_check.py --root <路径>    # 指定技能包根目录
+
+退出码：0 = 无错误（可含警告）；1 = 有错误；2 = 运行环境/文件缺失。
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import re
+import shutil
+import sys
+import tempfile
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# ---------------------------------------------------------------- 枚举与常量
+SPEC_ENUM = {"现行", "已废止", "已被替代", "即将实施", "待核实"}
+CLAUSE_ENUM = {"已核实原文", "已核实官方公告", "仅核实废止关系", "待核原书", "条文号待核", "不适用"}
+CSV_PATH = "references/data/规范主库.csv"
+
+# 旧归类口径：命中即报警；带明确历史语境的允许保留（A 检查会区分）
+LEGACY_PATTERNS = [
+    re.compile(r"仍放第二类"),
+    re.compile(r"仍放在\s*A\s*族第二类"),
+    re.compile(r"未升入第一类(?!…|，|\s*$)"),  # 历史说明里若带后续解释由语境规则豁免
+    re.compile(r"默认把意见放第二类或第三类"),
+    re.compile(r"只有明确强条且使用者确认才放第一类"),
+]
+# 明确历史语境标记：出现即视为「背景考据」而非现行执行规则
+HISTORY_MARKERS = (
+    "历史记录", "背景考据", "填写习惯", "既有样表", "不是出单规则", "不作为出单规则",
+    "不作为现行", "非现行规则", "不得沿用", "不得照搬", "已作废", "旧口径", "该填写",
+    "不得因历史", "不得反向", "当时被填", "曾列第二段",
+)
+
+# 结构化意见证据表：固定表头，脚本只解析这个表，不做全仓库关键词扫描
+EVIDENCE_HEADER = ("意见编号", "图纸名称或图号", "页码", "图面区域或定位描述",
+                   "图纸实际识别内容", "对照要求或规范内容", "判断结果及证据说明",
+                   "是否需要人工复核")
+EVIDENCE_FILES = ["examples/示例-依据明细.md"]
+OPINION_FILES = ["examples/示例-审查意见单.md"]
+
+# 未覆盖规则：这些文件必须明确写出「未覆盖 ≠ 符合」语义
+UNCOVERED_RULE_FILES = [
+    "SKILL.md", "references/00-导航.md", "references/强条索引.md",
+    "references/强条清单接入.md", "references/审查要点-细化.md",
+]
+# 允许两种等价写法：「未覆盖 ≠ 符合」符号式，以及表格里「未覆盖 | …不等于符合」文字式
+UNCOVERED_OK = re.compile(
+    r"未覆盖\s*(?:≠|!=)\s*符合"
+    r"|未覆盖[^\n]{0,80}不等于[^\n]{0,6}符合"
+    r"|未覆盖[^\n]{0,80}不等于已核实符合"
+)
+# 危险表述：把「未检查/未覆盖/未识别」直接判成符合
+UNCOVERED_BAD = re.compile(r"(?:未检查|未覆盖|未识别)[^\n。；]{0,24}(?:即|视为|判为|等于|就是|=>|→)\s*(?:符合|满足)")
+
+# 确定性违规意见所需三闸门（与 强条索引.md 〇-补 一致）
+EFFECTIVE_DATE = date(2023, 3, 1)  # GB 55036-2022 法定实施日
+TEST_DATES = [date(2022, 12, 1), date(2023, 2, 28), date(2023, 3, 1)]
+
+
+class Report:
+    def __init__(self) -> None:
+        self.items: list[dict] = []
+
+    def add(self, group: str, name: str, ok: bool, detail: str = "",
+            level: str = "ERROR", loc: str = "", fix: str = "") -> None:
+        status = "PASS" if ok else ("WARN" if level == "WARN" else "ERROR")
+        self.items.append({"group": group, "name": name, "status": status,
+                           "detail": detail, "loc": loc, "fix": fix if not ok else ""})
+
+    @property
+    def passed(self) -> int:
+        return sum(1 for i in self.items if i["status"] == "PASS")
+
+    @property
+    def warned(self) -> int:
+        return sum(1 for i in self.items if i["status"] == "WARN")
+
+    @property
+    def errored(self) -> int:
+        return sum(1 for i in self.items if i["status"] == "ERROR")
+
+
+def read_text(root: Path, rel: str) -> str | None:
+    p = root / rel
+    if not p.is_file():
+        return None
+    return p.read_text(encoding="utf-8")
+
+
+# ---------------------------------------------------------------- A 历史归类口径
+def check_a(root: Path, rep: Report) -> None:
+    md_files = sorted(p for p in root.rglob("*.md") if ".git" not in p.parts)
+    rep.add("A", "扫描范围含全部 Markdown 文件", len(md_files) > 0,
+            f"共 {len(md_files)} 个 .md")
+
+    raw_hits: list[tuple[str, int, str, str]] = []
+    for p in md_files:
+        text = p.read_text(encoding="utf-8")
+        lines = text.splitlines()
+        for n, line in enumerate(lines, 1):
+            for legacy_rule in LEGACY_PATTERNS:
+                if legacy_rule.search(line):
+                    # 取上下 2 行作为语境窗口
+                    ctx = "\n".join(lines[max(0, n - 3):min(len(lines), n + 2)])
+                    raw_hits.append((str(p.relative_to(root)), n, line.strip(), ctx))
+                    break
+
+    bare = []
+    contextualized = []
+    for loc, n, line, ctx in raw_hits:
+        if any(m in ctx for m in HISTORY_MARKERS):
+            contextualized.append((loc, n, line))
+        else:
+            bare.append((loc, n, line))
+
+    rep.add("A", "无「仍放第二类」等裸旧口径残留", not bare,
+            f"裸命中 {len(bare)} 处；带历史语境 {len(contextualized)} 处",
+            loc="; ".join(f"{l}:{n}" for l, n, _ in bare[:6]),
+            fix="删除旧归类表述，或补明确历史语境标记（历史记录/背景考据/不作为出单规则）")
+    for loc, n, line in contextualized:
+        rep.add("A", f"历史说明已标注语境 · {loc}:{n}", True,
+                f"允许保留：{line[:70]}")
+
+    # 3.0.12-3 的适用时点闸门必须存在，且不得出现「直接改成第一段」的机械结论
+    idx = read_text(root, "references/强条索引.md") or ""
+    rep.add("A", "3.0.12-3 已写明 2023-03-01 实施日", "2023-03-01" in idx,
+            loc="references/强条索引.md")
+    rep.add("A", "存在规范适用时点闸门章节", "规范适用时点闸门" in idx and "六步" in idx,
+            loc="references/强条索引.md")
+    rep.add("A", "明确禁止「简单把第二段改成第一段」",
+            "不能简单把原来的第二段改成第一段" in idx or "不得简单把第二段改成第一段" in idx,
+            loc="references/强条索引.md",
+            fix="在 强条索引.md 〇-补 写明按适用时点＋条文属性＋证据重新判定")
+
+    # 模板-A 不得残留「默认放第二类」的执行规则
+    ta = read_text(root, "assets/意见单模板-A.md") or ""
+    rep.add("A", "模板-A 无「默认放第二类或第三类」执行规则",
+            "默认把意见放第二类或第三类" not in ta,
+            loc="assets/意见单模板-A.md")
+
+
+# ---------------------------------------------------------------- B 规范双状态字段
+def check_b(root: Path, rep: Report) -> None:
+    p = root / CSV_PATH
+    if not p.is_file():
+        rep.add("B", "规范主库 CSV 存在", False, loc=CSV_PATH, fix="恢复规范主库.csv")
+        return
+    rep.add("B", "规范主库 CSV 存在", True, loc=CSV_PATH)
+
+    rows = list(csv.DictReader(p.read_text(encoding="utf-8", newline="").splitlines(keepends=True)))
+    fields = list(rows[0].keys()) if rows else []
+    rep.add("B", "两个状态字段列均存在",
+            "规范现行状态" in fields and "条文核实状态" in fields,
+            f"共 {len(fields)} 列 / {len(rows)} 行", loc=CSV_PATH,
+            fix="追加「规范现行状态」「条文核实状态」两列")
+    rep.add("B", "记录数保持 217 条", len(rows) == 217, f"实为 {len(rows)}", loc=CSV_PATH)
+    rep.add("B", "规范编号未被改动（标准号唯一且非空）",
+            all(r.get("标准号", "").strip() for r in rows)
+            and len({r["标准号"] for r in rows}) == len(rows),
+            loc=CSV_PATH)
+
+    miss_a = [i + 2 for i, r in enumerate(rows) if not r.get("规范现行状态", "").strip()]
+    miss_b = [i + 2 for i, r in enumerate(rows) if not r.get("条文核实状态", "").strip()]
+    rep.add("B", "无缺少规范现行状态的记录", not miss_a, f"缺失 {len(miss_a)} 条",
+            loc=CSV_PATH + ":" + ",".join(map(str, miss_a[:6])), fix="补填「待核实」")
+    rep.add("B", "无缺少条文核实状态的记录", not miss_b, f"缺失 {len(miss_b)} 条",
+            loc=CSV_PATH + ":" + ",".join(map(str, miss_b[:6])), fix="补填「待核原书」")
+
+    bad_a = [(i + 2, r.get("规范现行状态")) for i, r in enumerate(rows)
+             if r.get("规范现行状态", "").strip() not in SPEC_ENUM]
+    bad_b = [(i + 2, r.get("条文核实状态")) for i, r in enumerate(rows)
+             if r.get("条文核实状态", "").strip() not in CLAUSE_ENUM]
+    rep.add("B", "规范现行状态值全部符合枚举", not bad_a, f"非法 {len(bad_a)} 条",
+            loc=CSV_PATH + ":" + ",".join(f"{n}={v}" for n, v in bad_a[:6]),
+            fix="取值限定：现行/已废止/已被替代/即将实施/待核实")
+    rep.add("B", "条文核实状态值全部符合枚举", not bad_b, f"非法 {len(bad_b)} 条",
+            loc=CSV_PATH + ":" + ",".join(f"{n}={v}" for n, v in bad_b[:6]),
+            fix="取值限定：已核实原文/已核实官方公告/仅核实废止关系/待核原书/条文号待核/不适用")
+
+    # 错误升级：只核到公告/废止关系，却被写成「条文原文已核」
+    upgraded = []
+    for i, r in enumerate(rows, 2):
+        if r.get("条文核实状态") == "已核实原文":
+            hs = r.get("核实状态", "")
+            if "公告废止清单" in hs or "公告" in hs or "平台" in hs:
+                upgraded.append(i)
+    rep.add("B", "无「仅核公告/废止关系却升级为条文已核实」", not upgraded,
+            f"错误升级 {len(upgraded)} 条；本包不含规范正文，已核实原文应为 0 条",
+            loc=CSV_PATH + ":" + ",".join(map(str, upgraded[:6])),
+            fix="把字段 B 改回「已核实官方公告」或「仅核实废止关系」")
+
+    # 规范现行状态与条文核实状态不得互相替代
+    current_not_original = [r for r in rows
+                            if r.get("规范现行状态") == "现行"
+                            and r.get("条文核实状态") != "已核实原文"]
+    rep.add("B", "字段 A「现行」未被当作字段 B「条文已核」",
+            all(r.get("条文核实状态") != "现行" for r in rows)
+            and len(current_not_original) > 0,
+            f"{len(current_not_original)} 条现行规范其条文状态均非「已核实原文」",
+            loc=CSV_PATH,
+            fix="两字段独立维护，不得用现行状态反推条文已核")
+
+    # 文档里不得出现「现行即条文已核」的错误推导
+    bad_docs = []
+    for rel in ["references/规范库.md", "references/00-导航.md", "references/data/README.md", "SKILL.md"]:
+        t = read_text(root, rel) or ""
+        for n, line in enumerate(t.splitlines(), 1):
+            if re.search(r"(现行|版本已核)[^\n]{0,24}(即|就|等于|自动|=>)[^\n]{0,12}(条文|条款)[^\n]{0,8}已核", line) \
+                    and not any(w in line for w in ("不得", "不等于", "≠", "不代表", "不得反推", "不能")):
+                bad_docs.append(f"{rel}:{n}")
+    rep.add("B", "文档无「现行即条文已核」错误推导", not bad_docs,
+            loc="; ".join(bad_docs[:6]), fix="改为「规范现行 ≠ 条文已核」并写明可信度闸门")
+
+    lib = read_text(root, "references/规范库.md") or ""
+    rep.add("B", "规范库.md 已写明可信度闸门与两个字段定义",
+            "字段 A" in lib and "字段 B" in lib and "已核实原文" in lib and "硬闸门" in lib,
+            loc="references/规范库.md")
+
+
+# ---------------------------------------------------------------- C 结构化意见证据
+def parse_md_table(lines: list[str], start: int) -> tuple[list[list[str]], int]:
+    """从 start（表头行下标）解析 Markdown 表格，返回数据行与结束下标。"""
+    def cells(line: str) -> list[str]:
+        return [c.strip() for c in line.strip().strip("|").split("|")]
+
+    header = cells(lines[start])
+    out, i = [], start + 1
+    while i < len(lines):
+        line = lines[i]
+        if not line.strip().startswith("|"):
+            break
+        c = cells(line)
+        if all(re.fullmatch(r":?-{3,}:?", x) for x in c if x):
+            i += 1
+            continue
+        out.append(c)
+        i += 1
+    return [header] + out, i
+
+
+def find_evidence_tables(root: Path, rep: Report) -> list[tuple[str, int, list[list[str]]]]:
+    found = []
+    for rel in EVIDENCE_FILES:
+        t = read_text(root, rel)
+        if t is None:
+            rep.add("C", f"证据明细文件存在 · {rel}", False, loc=rel, fix="补建结构化证据定位表")
+            continue
+        lines = t.splitlines()
+        for i, line in enumerate(lines):
+            if line.startswith("|") and "意见编号" in line:
+                c = [x.strip() for x in line.strip().strip("|").split("|")]
+                if all(k in c for k in EVIDENCE_HEADER):
+                    tab, _ = parse_md_table(lines, i)
+                    found.append((rel, i + 1, tab))
+    return found
+
+
+def parse_opinion_segments(root: Path) -> dict[str, list[str]]:
+    """解析结构化四列意见单表格，按段收集实质意见（跳过 `无` 与分类行）。"""
+    segs: dict[str, list[str]] = {"一": [], "二": [], "三": [], "四": []}
+    for rel in OPINION_FILES:
+        t = read_text(root, rel)
+        if t is None:
+            continue
+        cur = None
+        for line in t.splitlines():
+            if not line.startswith("|"):
+                continue
+            c = [x.strip() for x in line.strip().strip("|").split("|")]
+            if len(c) < 2:
+                continue
+            if c[0] in segs:
+                cur = c[0]
+                continue
+            if c[0].isdigit() and cur and c[1] not in ("无", "", "—", "-"):
+                segs[cur].append(c[1])
+    return segs
+
+
+def check_c(root: Path, rep: Report) -> None:
+    tables = find_evidence_tables(root, rep)
+    rep.add("C", "存在固定表头的结构化证据定位表", len(tables) > 0,
+            f"找到 {len(tables)} 张表", loc="; ".join(f"{r}:{n}" for r, n, _ in tables),
+            fix="在依据明细用 8 列固定表头承载一/二段意见的 7 项证据定位")
+
+    segs = parse_opinion_segments(root)
+    first_second = [("一", i + 1, txt) for i, txt in enumerate(segs["一"])] + \
+                   [("二", i + 1, txt) for i, txt in enumerate(segs["二"])]
+    rep.add("C", "结构化意见单里识别到一／二段实质意见", len(first_second) > 0,
+            f"一段 {len(segs['一'])} 条、二段 {len(segs['二'])} 条（仅解析四列表格数据行）")
+
+    rows: dict[str, list[str]] = {}
+    header: list[str] = []
+    loc_map: dict[str, str] = {}
+    for rel, n, tab in tables:
+        header = tab[0]
+        for r in tab[1:]:
+            if len(r) < len(header):
+                r = r + [""] * (len(header) - len(r))
+            key = r[0].strip()
+            if key:
+                rows[key] = r[:len(header)]
+                loc_map[key] = f"{rel}:{n}"
+
+    placeholders = {"", "—", "-", "待填", "TBD", "N/A", "无"}
+    for seg, num, txt in first_second:
+        key = f"{seg}-{num}"
+        r = rows.get(key)
+        if r is None:
+            rep.add("C", f"{key} 具备证据定位记录", False,
+                    f"意见：{txt[:50]}",
+                    loc="证据定位表", fix=f"补一行 {key}，按固定表头填满 7 项证据定位")
+            continue
+        rep.add("C", f"{key} 具备证据定位记录", True, f"意见：{txt[:40]}")
+        # 字段 1 图纸名称或图号
+        rep.add("C", f"{key} 有图纸名称或图号", r[1].strip() not in placeholders,
+                loc=loc_map.get(key, ""), fix="写图签真实图号；不得编造")
+        # 字段 4 实际识别内容
+        rep.add("C", f"{key} 有图纸实际识别内容", r[4].strip() not in placeholders,
+                loc=loc_map.get(key, ""), fix="逐字写图上标注；看不清写「无法识别，须放大复核」")
+        # 字段 5 对照要求 / 依据
+        rep.add("C", f"{key} 有对照要求或规范内容", r[5].strip() not in placeholders,
+                loc=loc_map.get(key, ""), fix="核不到条文写「条文号待核原书」，不得编造")
+        # 字段 6 判断说明
+        rep.add("C", f"{key} 有判断结果及证据说明", r[6].strip() not in placeholders,
+                loc=loc_map.get(key, ""), fix="写「不满足/疑似不匹配/待确认」＋ 一句依据")
+        # 字段 7 复核
+        rep.add("C", f"{key} 标记是否需要人工复核", r[7].strip() not in placeholders,
+                loc=loc_map.get(key, ""), fix="一律写「需要人工复核」")
+        # 页码与区域允许「待确认」，但不得为空
+        rep.add("C", f"{key} 页码／区域不为空",
+                r[2].strip() not in placeholders and r[3].strip() not in placeholders,
+                loc=loc_map.get(key, ""), fix="写「第 n 页」与区域描述；确实无法定位写明「无法识别」")
+
+    # 不把推测当原始标注：识别内容不得只写「应为/推测/疑似」而无具体标注
+    speculative = [k for k, r in rows.items()
+                   if r[4].strip() and not re.search(r"\d|[A-Za-z]{2,}|标注|写明|勾选", r[4])
+                   and re.search(r"推测|应为|可能", r[4])]
+    rep.add("C", "证据表未把推测当作图纸原始标注", not speculative,
+            loc="; ".join(speculative[:6]), fix="识别内容须写图上实际可见的标注")
+
+    # 模板与 SKILL.md 必须声明 7 字段要求（防止规则被删）
+    sk = read_text(root, "SKILL.md") or ""
+    tpl = read_text(root, "assets/意见单模板-B.md") or ""
+    rep.add("C", "SKILL.md 声明一／二段证据定位 7 字段",
+            "5b 证据定位" in sk and "图纸实际识别内容" in sk,
+            loc="SKILL.md", fix="补回第 5b 节")
+    rep.add("C", "默认模板声明证据定位要求（不改四段版式）",
+            "7 项证据定位" in tpl or "证据定位" in tpl,
+            loc="assets/意见单模板-B.md")
+
+
+# ---------------------------------------------------------------- D 未覆盖规则
+def check_d(root: Path, rep: Report) -> None:
+    missing = []
+    bad = []
+    for rel in UNCOVERED_RULE_FILES:
+        t = read_text(root, rel)
+        if t is None:
+            missing.append(rel + "（文件缺失）")
+            continue
+        if not UNCOVERED_OK.search(t):
+            missing.append(rel)
+        for n, line in enumerate(t.splitlines(), 1):
+            if UNCOVERED_BAD.search(line) and not any(
+                    w in line for w in ("≠", "不等于", "不得", "不能", "不是", "不代表", "禁止")):
+                bad.append(f"{rel}:{n}")
+    rep.add("D", "关键规则文件均写明「未覆盖 ≠ 符合」", not missing,
+            f"缺 {len(missing)} 处", loc="; ".join(missing[:8]),
+            fix="补写「未覆盖 ≠ 符合」，并写明需补哪张图/哪个分册")
+    rep.add("D", "无「未检查/未覆盖/未识别 直接判为符合」的危险表述", not bad,
+            loc="; ".join(bad[:8]), fix="改为「未覆盖（需补资料）」，不得判符合")
+
+    # 六选一结论枚举必须含「未覆盖」与「符合（已核）」的区分
+    sk = read_text(root, "SKILL.md") or ""
+    rep.add("D", "六选一结论含「未覆盖」且注明不等于符合",
+            "未覆盖" in sk and "符合（已核）" in sk and "「未覆盖」不等于符合" in sk,
+            loc="SKILL.md")
+
+    # 模板／示例的覆盖矩阵不得把未覆盖计入「已核项」
+    ex = read_text(root, "examples/示例-依据明细.md") or ""
+    rep.add("D", "示例覆盖矩阵保留「未覆盖」独立列与说明",
+            "| 未覆盖 |" in ex or "未覆盖 |" in ex,
+            loc="examples/示例-依据明细.md")
+
+
+# ---------------------------------------------------------------- E/F 适用时点闸门
+def applicability(out_date: date | None, *, effective: date = EFFECTIVE_DATE,
+                  post_events: bool = False, time_complete: bool = True) -> dict:
+    """GB 55036-2022 3.0.12-3 适用时点判断（可执行参考实现，与 强条索引.md 〇-补 一致）。
+
+    返回 may_use_clause（能否把该条文作为本轮直接依据）、
+    may_enter（能否进入适用性判断）、need_facts（是否仍须核具体设计事实）、
+    verdict_allowed（能否直接出确定性违规意见）。
+    """
+    if out_date is None or not time_complete:
+        return {"date": None, "state": "规范适用性待确认", "may_use_clause": False,
+                "may_enter": False, "need_facts": True, "verdict_allowed": False,
+                "note": "时间信息不完整，不得默认适用，也不得直接判定违反"}
+    if out_date < effective:
+        if post_events:
+            return {"date": out_date.isoformat(), "state": "规范适用性待确认（存在实施日后审图/审批/变更）",
+                    "may_use_clause": False, "may_enter": True, "need_facts": True,
+                    "verdict_allowed": False,
+                    "note": "不得断言新规范绝对不适用；须结合后续时间节点与过渡规定重判"}
+        return {"date": out_date.isoformat(), "state": "按出图时有效版本评价",
+                "may_use_clause": False, "may_enter": False, "need_facts": True,
+                "verdict_allowed": False,
+                "note": "不得仅凭 3.0.12-3 直接认定违反该规范；也不得断言新规范绝对不适用"}
+    return {"date": out_date.isoformat(), "state": "可进入适用性判断",
+            "may_use_clause": True, "may_enter": True, "need_facts": True,
+            "verdict_allowed": False,
+            "note": "仍须核过渡规定、条文核实状态与图面事实，不得直接认定违反新规范"}
+
+
+def three_gates(*, spec_applicable: bool, clause_verified: bool,
+                evidence_sufficient: bool) -> tuple[bool, list[str]]:
+    """确定性违规意见三闸门：规范适用 + 条文依据已核实 + 图纸证据充分。"""
+    missing = []
+    if not spec_applicable:
+        missing.append("规范适用")
+    if not clause_verified:
+        missing.append("条文依据已核实")
+    if not evidence_sufficient:
+        missing.append("图纸证据充分")
+    return (not missing), missing
+
+
+def check_f(root: Path, rep: Report, dates: list[date]) -> list[dict]:
+    results = []
+    for d in dates:
+        r = applicability(d)
+        results.append(r)
+        if d < EFFECTIVE_DATE:
+            ok = (not r["may_use_clause"]) and (not r["verdict_allowed"]) and r["need_facts"]
+            rep.add("F", f"时点 {d.isoformat()}：早于实施日不得错误套用该条文", ok,
+                    f"state={r['state']}；may_use_clause={r['may_use_clause']}；"
+                    f"verdict_allowed={r['verdict_allowed']}；{r['note']}",
+                    loc="references/强条索引.md 〇-补")
+        else:
+            ok = r["may_enter"] and r["need_facts"] and not r["verdict_allowed"]
+            rep.add("F", f"时点 {d.isoformat()}：可进入判断但仍须核具体设计事实", ok,
+                    f"state={r['state']}；may_enter={r['may_enter']}；need_facts={r['need_facts']}；"
+                    f"verdict_allowed={r['verdict_allowed']}",
+                    loc="references/强条索引.md 〇-补")
+
+    # 边界分支：早于实施日但存在实施日后的审图/审批/重大变更
+    post = applicability(date(2022, 12, 1), post_events=True)
+    rep.add("F", "边界：早于实施日＋实施日后审图/变更 → 待确认而非绝对不适用",
+            post["may_enter"] and not post["verdict_allowed"] and "不得断言" in post["note"],
+            f"state={post['state']}；may_enter={post['may_enter']}；{post['note']}",
+            loc="references/强条索引.md 〇-补")
+    # 边界分支：出图日期缺失 / 时间信息不完整
+    unknown = applicability(None)
+    rep.add("F", "边界：时间信息不全 → 规范适用性待确认",
+            unknown["state"] == "规范适用性待确认" and not unknown["verdict_allowed"],
+            f"state={unknown['state']}；{unknown['note']}",
+            loc="references/强条索引.md 〇-补")
+
+    # 三项闸门断言
+    full, miss = three_gates(spec_applicable=True, clause_verified=True, evidence_sufficient=True)
+    rep.add("F", "三闸门齐全才允许确定性违规意见", full and not miss,
+            f"齐全时 verdict_allowed={full}，缺项={miss}")
+
+    no_spec, m1 = three_gates(spec_applicable=False, clause_verified=True, evidence_sufficient=True)
+    rep.add("F", "规范适用未确认时不得出确定性违规意见", not no_spec and "规范适用" in m1,
+            f"缺项={m1}")
+
+    no_clause, m2 = three_gates(spec_applicable=True, clause_verified=False, evidence_sufficient=True)
+    rep.add("F", "条文未核实原文时不得出确定性违规意见", not no_clause and "条文依据已核实" in m2,
+            f"缺项={m2}")
+
+    no_evidence, m3 = three_gates(spec_applicable=True, clause_verified=True, evidence_sufficient=False)
+    rep.add("F", "缺图纸证据时不得自动判确定性违规", not no_evidence and "图纸证据充分" in m3,
+            f"缺项={m3}")
+
+    # 未检查 ≠ 已核实符合
+    def coverage(state: str) -> str:
+        return "符合（已核）" if state == "已核且有证据" else "未覆盖（需补资料，不等于符合）"
+
+    rep.add("F", "未检查/未覆盖 不被判为符合",
+            coverage("未检查") != "符合（已核）" and coverage("未覆盖") != "符合（已核）",
+            f"未检查 → {coverage('未检查')}；已核且有证据 → {coverage('已核且有证据')}")
+
+    # 规范现行状态与条文核实状态不互相替代（用真实 CSV 数据）
+    p = root / CSV_PATH
+    if p.is_file():
+        rows = list(csv.DictReader(p.read_text(encoding="utf-8", newline="").splitlines(keepends=True)))
+        current = [r for r in rows if r.get("规范现行状态") == "现行"]
+        rep.add("F", "现行规范的条文核实状态不等于「已核实原文」",
+                len(current) > 0 and all(r.get("条文核实状态") != "已核实原文" for r in current),
+                f"现行 {len(current)} 条，条文已核原文 "
+                f"{sum(1 for r in current if r.get('条文核实状态') == '已核实原文')} 条")
+    return results
+
+
+# ---------------------------------------------------------------- 输出
+def print_report(rep: Report, root: Path, dates_results: list[dict]) -> None:
+    print(f"\n=== electrical-plan-review 一致性自检 @ {root} ===")
+    print("检查组：A 历史归类口径 / B 规范双状态 / C 意见证据定位 / D 未覆盖规则 / F 适用时点闸门\n")
+    for i in rep.items:
+        mark = {"PASS": "[PASS]", "WARN": "[WARN]", "ERROR": "[ERROR]"}[i["status"]]
+        line = f"{mark} {i['group']} · {i['name']}"
+        if i["detail"]:
+            line += f" — {i['detail']}"
+        print(line)
+        if i["loc"] and i["status"] != "PASS":
+            print(f"         位置：{i['loc']}")
+        if i["fix"] and i["status"] != "PASS":
+            print(f"         修复建议：{i['fix']}")
+    print("\n--- 适用时点测试（GB 55036-2022 3.0.12-3，实施日 2023-03-01）---")
+    print(f"{'出图日期':<14}{'判定':<28}{'可作本轮依据':<14}{'仍需核事实':<12}{'可出确定性违规':<16}")
+    for r in dates_results:
+        print(f"{str(r['date']):<14}{r['state']:<28}{str(r['may_use_clause']):<14}"
+              f"{str(r['need_facts']):<12}{str(r['verdict_allowed']):<16}")
+        print(f"    └ {r['note']}")
+    total = len(rep.items)
+    print(f"\n检查项总数 {total} | 通过 {rep.passed} | 警告 {rep.warned} | 错误 {rep.errored}")
+    print("退出码：" + ("1（存在错误，须修复）" if rep.errored else "0（通过）"))
+
+
+def _drop_evidence_row(text: str) -> str:
+    """只删第七节「证据定位记录」表里的 二-1 行，不动第三节逐条归类表的同名编号。"""
+    marker = "## 七、证据定位记录"
+    head, sep, tail = text.partition(marker)
+    if not sep:
+        return text
+    tail2, n = re.subn(r"^\| 二-1 \|[^\n]*\n", "", tail, count=1, flags=re.M)
+    return head + sep + tail2 if n else text
+
+
+def run_self_test(root: Path) -> int:
+    """在临时副本里注入已知缺陷，验证 A/B/C/D 检查确实会报错（防止脚本永远 PASS）。"""
+    cases = [
+        ("A 裸旧口径残留", "references/强条索引.md",
+         lambda t: t + "\n| 8 | 消防水泵 | 5min | 控制图 | GB 55036-2022 3.0.12-3 | 真实样本里唯一明确标（强条）的一条，仍放第二类 |\n"),
+        ("B 状态值越出枚举", CSV_PATH,
+         lambda t: t.replace(",现行,已核实官方公告", ",现行,随便填的状态", 1)),
+        ("B 缺条文核实状态", CSV_PATH,
+         lambda t: t.replace(",现行,已核实官方公告", ",现行,", 1)),
+        ("C 缺一/二段证据定位", "examples/示例-依据明细.md",
+         _drop_evidence_row),
+        ("D 未覆盖被判符合", "SKILL.md",
+         lambda t: t + "\n未检查的项目即视为符合，未覆盖即判为符合。\n"),
+    ]
+    print(f"=== 负例自测（在临时副本注入缺陷）@ {root} ===")
+    ok_all = True
+    with tempfile.TemporaryDirectory(prefix="epr-consistency-") as td:
+        tmp = Path(td) / "pkg"
+        shutil.copytree(root, tmp, ignore=shutil.ignore_patterns(
+            ".git", "__pycache__", "*.pyc", "*.xlsx", "*.png"))
+        for name, rel, mutate in cases:
+            p = tmp / rel
+            original = p.read_text(encoding="utf-8")
+            changed = mutate(original)
+            if changed == original:
+                print(f"[SKIP] {name} — 注入器未命中，需更新注入规则")
+                ok_all = False
+                continue
+            p.write_text(changed, encoding="utf-8", newline="")
+            rep = Report()
+            check_a(tmp, rep)
+            check_b(tmp, rep)
+            check_c(tmp, rep)
+            check_d(tmp, rep)
+            detected = rep.errored > 0
+            hit_names = [i["name"] for i in rep.items if i["status"] == "ERROR"][:3]
+            print(f"[{'PASS' if detected else 'FAIL'}] {name} → 检出 {rep.errored} 个错误"
+                  + (f"（{'；'.join(hit_names)}）" if hit_names else ""))
+            ok_all = ok_all and detected
+            p.write_text(original, encoding="utf-8", newline="")
+    print(f"\n负例自测：{len(cases)} 项，全部可检出 = {ok_all}")
+    return 0 if ok_all else 1
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="P0 一致性自检（纯标准库）")
+    ap.add_argument("--root", default=str(ROOT), help="技能包根目录")
+    ap.add_argument("--dates", action="store_true", help="只跑 3 个出图时点测试并输出表格")
+    ap.add_argument("--date", action="append", default=[], help="追加自定义测试日期 YYYY-MM-DD（可多次）")
+    ap.add_argument("--json", action="store_true", help="输出 JSON 结果")
+    ap.add_argument("--self-test", action="store_true", help="负例自测：注入缺陷验证检查器有效性")
+    args = ap.parse_args()
+
+    root = Path(args.root).resolve()
+    if not (root / "SKILL.md").is_file():
+        print(f"错误：{root} 不是技能包根目录（缺少 SKILL.md）", file=sys.stderr)
+        return 2
+
+    if args.self_test:
+        return run_self_test(root)
+
+    dates = list(TEST_DATES)
+    for s in args.date:
+        try:
+            y, m, d = (int(x) for x in s.split("-"))
+            dates.append(date(y, m, d))
+        except (ValueError, TypeError):
+            print(f"忽略非法日期：{s}", file=sys.stderr)
+
+    if args.dates:
+        rs = [applicability(d) for d in dates]
+        if args.json:
+            print(json.dumps(rs, ensure_ascii=False, indent=2))
+        else:
+            print(f"=== 适用时点测试 @ {root} ===")
+            for r in rs:
+                print(json.dumps(r, ensure_ascii=False))
+        return 0
+
+    rep = Report()
+    check_a(root, rep)
+    check_b(root, rep)
+    check_c(root, rep)
+    check_d(root, rep)
+    dates_results = check_f(root, rep, dates)
+
+    if args.json:
+        print(json.dumps({"root": str(root), "items": rep.items,
+                          "total": len(rep.items), "passed": rep.passed,
+                          "warned": rep.warned, "errored": rep.errored,
+                          "applicability": dates_results}, ensure_ascii=False, indent=2))
+    else:
+        print_report(rep, root, dates_results)
+    return 1 if rep.errored else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -71,6 +71,16 @@ python scripts/verify_install.py
 
 自检会检查目录结构、脚本语法、依赖可用性，并扫描包内是否残留本机绝对路径或敏感信息。
 
+规则一致性自检（**纯标准库，无需装依赖**）：
+
+```bash
+python scripts/consistency_check.py              # 全量：归类口径 / 规范双状态 / 证据定位 / 未覆盖规则 / 适用时点闸门
+python scripts/consistency_check.py --dates      # 只看 3 个出图时点的适用性判定
+python scripts/consistency_check.py --self-test  # 负例自测：注入缺陷验证检查器确实会报错
+```
+
+维护或改动 `references/`、意见单模板、示例后建议跑一次；有错误时退出码为 1，并给出文件位置与修复建议。
+
 ---
 
 ## 快速上手
@@ -145,7 +155,7 @@ electrical-plan-review/
 │   ├── 意见归类.md / 意见措辞.md / 意见单规范.md
 │   ├── 旧规范禁用清单.md / 条文回链.md / 载流量核查.md / 强条清单接入.md
 │   └── data/                     规范主库 CSV + 示例数据表 + 自备清单模板
-├── scripts/                      render_vector_pdf / build_opinion_xlsx / ingest_opinions / verify_install
+├── scripts/                      render_vector_pdf / build_opinion_xlsx / ingest_opinions / verify_install / consistency_check
 └── examples/                     合成示例（虚构项目）
 ```
 

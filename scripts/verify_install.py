@@ -36,6 +36,7 @@ REQUIRED_FILES = [
     "references/data/README.md",
     "scripts/render_vector_pdf.py", "scripts/build_opinion_xlsx.py",
     "scripts/ingest_opinions.py", "scripts/verify_install.py",
+    "scripts/consistency_check.py",
     "examples/示例-审查意见单.md", "examples/示例-依据明细.md", "examples/README.md",
 ]
 
