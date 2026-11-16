@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import collections
 import csv
 import json
 import re
@@ -230,21 +231,86 @@ def check_b(root: Path, rep: Report) -> None:
             "字段 A" in lib and "字段 B" in lib and "已核实原文" in lib and "硬闸门" in lib,
             loc="references/规范库.md")
 
-    # 内置 359 条强条条文库：条文级摘录不得被当作精校条文原文
+    # 内置 641 条全量分级条文库：条文级摘录不得被当作精校条文原文
     LIB_PATH = "references/data/强条条文库.csv"
     lp = root / LIB_PATH
     lib_rows: list[dict] = []
     if lp.is_file():
         lib_rows = list(csv.DictReader(
             lp.read_text(encoding="utf-8-sig", newline="").splitlines(keepends=True)))
-    rep.add("B", "内置强条条文库存在且为 359 条", len(lib_rows) == 359,
+    rep.add("B", "内置分级条文库存在且为 641 条（全量收录不丢检查点）", len(lib_rows) == 641,
             f"实为 {len(lib_rows)} 条", loc=LIB_PATH,
-            fix="恢复强条条文库.csv（359 条 GB 55xxx 条文级索引）")
+            fix="恢复强条条文库.csv（641 条 A～F 分级条文级索引）")
     if lib_rows:
         lf = list(lib_rows[0].keys())
         rep.add("B", "条文库双状态字段与核对入口齐全",
                 all(k in lf for k in ("规范现行状态", "条文核实状态", "官方核对入口", "文本完整性")),
                 f"共 {len(lf)} 列", loc=LIB_PATH, fix="补齐字段")
+        rep.add("B", "条文库分级字段齐全（收录分级/条文强制属性/使用限制/来源分册）",
+                all(k in lf for k in ("收录分级", "条文强制属性", "使用限制", "来源分册")),
+                f"实有 {len(lf)} 列", loc=LIB_PATH,
+                fix="补齐 A～F 分级字段，见 强条清单接入.md 一之二")
+        levels = {r.get("收录分级", "") for r in lib_rows}
+        rep.add("B", "收录分级取值限定 A～F", levels == {"A", "B", "C", "D", "E", "F"},
+                f"实为 {sorted(levels)}", loc=LIB_PATH,
+                fix="A 通规/B 现行配套/C 行业标准/D 地方/E 待回填/F 已废止")
+        a_cnt = sum(1 for r in lib_rows if r.get("收录分级") == "A")
+        rep.add("B", "A 类全文强制通规为 361 条（359 + 回填 2 条）", a_cnt == 361,
+                f"实为 {a_cnt} 条", loc=LIB_PATH,
+                fix="核 Q003→GB 55037-2022、Q399→GB 55029-2022 的回填")
+        dist = collections.Counter(r.get("收录分级", "") for r in lib_rows)
+        expect_dist = {"A": 361, "B": 165, "C": 30, "D": 34, "E": 38, "F": 13}
+        rep.add("B", "六级条数为 361/165/30/34/38/13", dict(dist) == expect_dist,
+                f"实为 {dict(dist)}", loc=LIB_PATH,
+                fix="核 Q175→DB13(J) 8568-2024 回填；D 34 / E 38")
+        q175 = [r for r in lib_rows if r.get("原库编号") == "Q175"]
+        rep.add("B", "Q175 已回填河北地标 DB13(J) 8568-2024 并归 D 类",
+                len(q175) == 1 and q175[0].get("收录分级") == "D"
+                and "DB13(J) 8568-2024" in q175[0].get("规范号", ""),
+                f"实为 {[(r.get('收录分级'), r.get('规范号')) for r in q175]}",
+                loc=LIB_PATH, fix="按河北省住建厅 2024-01-15 公告回填")
+        # 1.0.4：分级只标来源层级，禁止把 B/C 一刀切降级为「非强条」
+        downgraded = [i for i, r in enumerate(lib_rows, 2)
+                      if r.get("收录分级") in ("B", "C")
+                      and ("不得单独判「违反强条」" in r.get("使用限制", "")
+                           or "不得作强条依据" in r.get("使用限制", "")
+                           or "非强条" in r.get("条文强制属性", ""))]
+        rep.add("B", "B/C 类未被一刀切降级为「非强条」", not downgraded,
+                f"仍降级 {len(downgraded)} 条",
+                loc=LIB_PATH + ":" + ",".join(map(str, downgraded[:6])),
+                fix="分级只标来源层级；强条属性须逐条核公告，见 强条清单接入.md 一之二")
+        need_gate = [i for i, r in enumerate(lib_rows, 2)
+                     if r.get("收录分级") in ("B", "C")
+                     and "须核" not in r.get("使用限制", "")]
+        rep.add("B", "B/C 类均已写明逐条核强条属性", not need_gate,
+                f"缺闸门 {len(need_gate)} 条",
+                loc=LIB_PATH + ":" + ",".join(map(str, need_gate[:6])),
+                fix="补「引用前须核该条强条属性与适用时点」")
+        expect_folders = {
+            "供配电 202405", "弱电 202403", "人防 202403", "火灾自动报警 202403",
+            "防雷接地 202402", "照明 202401", "节能绿建 202404",
+        }
+        folders = {r.get("来源分册", "") for r in lib_rows}
+        rep.add("B", "来源分册为 7 个真实分册名（结构化录入已回填）", folders == expect_folders,
+                f"实为 {sorted(folders)}", loc=LIB_PATH,
+                fix="按专业回填 防雷接地/照明/节能绿建/人防 四个分册名")
+        f_bad = [i for i, r in enumerate(lib_rows, 2)
+                 if r.get("收录分级") == "F"
+                 and ("禁止引用旧规范号" not in r.get("使用限制", "")
+                      or "GB 55038-2025" not in r.get("使用限制", ""))]
+        rep.add("B", "F 类已标旧号禁用与替代规范 GB 55038-2025", not f_bad,
+                f"漏标 {len(f_bad)} 条",
+                loc=LIB_PATH + ":" + ",".join(map(str, f_bad[:6])),
+                fix="按住建部 2025 年第 39 号公告补替代规范")
+        de_bad = [i for i, r in enumerate(lib_rows, 2)
+                  if (r.get("收录分级") == "D"
+                      and "属地" not in r.get("使用限制", ""))
+                  or (r.get("收录分级") == "E"
+                      and "不得写入意见单依据栏" not in r.get("使用限制", ""))]
+        rep.add("B", "D 类属地限制、E 类依据栏限制仍在", not de_bad,
+                f"漏标 {len(de_bad)} 条",
+                loc=LIB_PATH + ":" + ",".join(map(str, de_bad[:6])),
+                fix="按 强条清单接入.md 六级分类补使用限制")
         bad_enum = [i for i, r in enumerate(lib_rows, 2)
                     if r.get("规范现行状态") not in SPEC_ENUM
                     or r.get("条文核实状态") not in CLAUSE_ENUM]
