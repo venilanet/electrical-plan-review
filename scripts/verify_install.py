@@ -54,6 +54,8 @@ REQUIRED_FILES = [
     "scripts/build_fulltext_augment.py", "scripts/build_spec_matrix.py", "scripts/sync_spec_stats.py",
     "scripts/check_spec_coverage.py", "scripts/build_scope.py", "scripts/benchmark_eval.py",
     "scripts/search_local_spec.py", "scripts/build_review_checklist.py", "scripts/baseline_probe.py",
+    "scripts/build_funnel.py", "scripts/build_coverage_summary.py",
+    "config/本地规范库路径.example.json", "examples/示例-反向检索回链.md",
     "examples/示例-审查意见单.md", "examples/示例-依据明细.md", "examples/README.md",
 ]
 

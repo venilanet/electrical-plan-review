@@ -45,12 +45,35 @@ def norm_code(s: str) -> str:
     return re.sub(r"[\s]", "", (s or "")).upper()
 
 
+def quality(d: dict) -> dict:
+    """透传索引质量标记：正文/条文说明(t)、公式/表格/图缺失(fm/tm/gm)、质量(ql)、图片(f)。"""
+    return {
+        "条目类型": "正文" if d.get("t") == "text" else ("条文说明" if d.get("t") == "explanation" else str(d.get("t", "未知"))),
+        "公式缺失": bool(d.get("fm")),
+        "表格缺失": bool(d.get("tm")),
+        "图缺失": bool(d.get("gm")),
+        "质量标记": d.get("ql") or "无",
+        "图片标记": "有" if d.get("f") else "无",
+    }
+
+
 def match_code(row_code: str, query: str) -> bool:
+    """规范号精确匹配：可省年份（GB50054 命中 GB50054-2011），但不支持残缺号前缀（GB5005 不命中）。"""
     a, b = norm_code(row_code), norm_code(query)
     if not a or not b:
         return False
-    # 支持 GB50054 / GB50054-2011 / GB/T 等前缀匹配
-    return a == b or a.startswith(b) or b.startswith(a)
+    # 去掉年份后缀后的主号
+    def base(s: str) -> str:
+        return re.sub(r"-\d{4}$", "", s)
+    base_a, base_b = base(a), base(b)
+    if a == b:
+        return True
+    # 允许"省年份"匹配：主号必须完全相等；GB5005 与 GB50054 主号不等 → 不命中
+    if not re.search(r"-\d{4}$", b) and base_a == base_b:
+        return True
+    if not re.search(r"-\d{4}$", a) and base_a == base_b:
+        return True
+    return False
 
 
 def main() -> int:
@@ -69,7 +92,17 @@ def main() -> int:
     if not (args.code or args.kw):
         ap.error("至少给 --code 或 --kw 之一。")
 
-    data = load_index(Path(args.index))
+    idx_path = Path(args.index)
+    if not idx_path.is_file():
+        # 结构化降级声明（不只报错退出）：供出单说明引用
+        print(json.dumps({
+            "索引条目数": 0, "返回条数": 0,
+            "降级声明": "未接通本地规范库，条文依据为索引级；请用 --index 或 EPR_SPEC_INDEX 指定本地库路径。",
+            "本地库已接通": False,
+            "结果": [],
+        }, ensure_ascii=False, indent=2))
+        return 0
+    data = load_index(idx_path)
     out: list[dict] = []
 
     if args.code:
@@ -81,31 +114,35 @@ def main() -> int:
             for d in hits:
                 if args.clause and norm_code(d.get("c", "")) != norm_code(args.clause):
                     continue
-                out.append({
+                item = {
                     "规范号": d.get("n", ""),
                     "书名": d.get("nm", ""),
                     "章": d.get("ch", ""),
                     "条款号": d.get("c", ""),
                     "原文": d.get("x", ""),
                     "专业": d.get("p", []),
-                    "质量标记": "待核" if d.get("x", "").strip() == "" else "库内文本(须人工核原书)",
-                })
+                }
+                item.update(quality(d))
+                out.append(item)
     elif args.kw:
         pat = re.compile(re.escape(args.kw))
         for d in data:
             if pat.search(d.get("x", "") or ""):
-                out.append({
+                item = {
                     "规范号": d.get("n", ""),
                     "书名": d.get("nm", ""),
                     "条款号": d.get("c", ""),
                     "原文": d.get("x", ""),
-                })
+                }
+                item.update(quality(d))
+                out.append(item)
                 if len(out) >= args.limit:
                     break
 
     print(json.dumps({
         "索引条目数": len(data),
         "返回条数": len(out),
+        "本地库已接通": True,
         "声明": "结果来自使用者本地库，仅供检索线索；引用前须人工核对现行有效版本原书。",
         "结果": out,
     }, ensure_ascii=False, indent=2))

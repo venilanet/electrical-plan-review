@@ -1,0 +1,8 @@
+{
+  "_说明": "本地规范库接入配置示例（复制为 本地规范库路径.json 后填真实路径；本文件不含真实路径，示例路径不入库）",
+  "search_index": "<使用者本地库>/reader/search-index.js",
+  "books_dir": "<使用者本地库>/reader/books",
+  "env_var": "EPR_SPEC_INDEX",
+  "usage": "python scripts/search_local_spec.py --index <search_index> --code GB50054-2011 --clause 6.3.3",
+  "hard_constraint": "165 本全文不进本仓库；路径不写死；本地库缺失时脚本输出结构化降级声明"
+}

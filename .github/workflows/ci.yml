@@ -55,6 +55,13 @@ jobs:
           test -s .ci-人工核查清单.md
           python scripts/build_opinion_xlsx.py examples/示例-审查意见单.md .ci-意见单.xlsx --force --checklist-json .ci-清单.json
 
+      - name: 5c3. 三层漏斗对账 + 双向映射 + 覆盖四数冒烟
+        run: |
+          python scripts/build_scope.py --tags "住宅,消防,人防" --out .ci-scope
+          python scripts/build_funnel.py --scope .ci-scope/适用检查项清单.csv --out .ci-scope
+          python scripts/build_coverage_summary.py --ledger assets/审查执行台账-模板.csv --funnel .ci-scope --json .ci-cov.json
+          test -s .ci-scope/检查项-规范映射.csv
+
       - name: 5d. Benchmark 评测（零基线 + 确定性非零基线，每版必跑）
         run: |
           python scripts/benchmark_eval.py

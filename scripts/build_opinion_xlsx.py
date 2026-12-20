@@ -47,6 +47,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--no-aigc", action="store_true", help="不写入 AI 辅助生成标识")
     ap.add_argument("--no-strict", action="store_true", help="跳过语义校验（专业标签/90字/段内序号），仅供历史数据出单")
     ap.add_argument("--checklist-json", help="build_review_checklist.py 产出的 JSON；据此在 xlsx 加人工核查清单 sheet 与出单说明")
+    ap.add_argument("--coverage-json", help="build_coverage_summary.py 产出的 JSON；据此在出单说明写覆盖四数与范围受限")
     return ap.parse_args()
 
 
@@ -130,26 +131,28 @@ def parse_markdown(text: str) -> tuple[str, list[str], list[list[str]], list[tup
     return sheet_title, header, body, notes
 
 
-def load_checklist(path: str | None) -> dict | None:
+def load_json_data(path: str | None, kind: str = "JSON") -> dict | None:
     if not path:
         return None
     p = Path(path).expanduser().resolve()
     if not p.is_file():
-        raise SystemExit(f"找不到人工核查清单 JSON：{p}")
+        raise SystemExit(f"找不到{kind}：{p}")
     import json
     data = json.loads(p.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or "待人工核条数" not in data:
-        raise SystemExit(f"人工核查清单 JSON 格式不符：{p}")
+    if not isinstance(data, dict):
+        raise SystemExit(f"{kind}格式不符（须为对象）：{p}")
     return data
 
 
 def build(src: Path, output: Path, *, aigc: bool, strict: bool = True,
-          checklist: dict | None = None) -> tuple[list[list[str]], Path]:
+          checklist: dict | None = None, coverage: dict | None = None) -> tuple[list[list[str]], Path]:
     text = src.read_text(encoding="utf-8")
     sheet_title, header, body, notes = parse_markdown(text)
     if strict:
         strict_check(body)
 
+    if coverage is not None:
+        notes.append(("覆盖四数", coverage.get("出单说明", "覆盖统计缺失")))
     if checklist is not None:
         n = checklist.get("待人工核条数", 0)
         t5 = checklist.get("T5优先核条数", 0)
@@ -358,8 +361,10 @@ def main() -> int:
 
     text = src.read_text(encoding="utf-8")
     _, header, body, _ = parse_markdown(text)
-    checklist = load_checklist(args.checklist_json)
-    build(src, output, aigc=not args.no_aigc, strict=not args.no_strict, checklist=checklist)
+    checklist = load_json_data(args.checklist_json, "人工核查清单 JSON")
+    coverage = load_json_data(args.coverage_json, "覆盖四数 JSON")
+    build(src, output, aigc=not args.no_aigc, strict=not args.no_strict,
+          checklist=checklist, coverage=coverage)
     verify(output, header, body)
     print(f"OK -> {output}")
     print(f"  主表：标题行 1 / 表头行 2 / 数据 3-{2 + len(body)}（{len(body)} 行）")
