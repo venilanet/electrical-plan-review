@@ -37,6 +37,7 @@ REQUIRED_FILES = [
     "assets/审查执行台账-模板.csv", "assets/适用检查项清单-模板.csv",
     "references/data/规范主库.csv", "references/data/强条条文库.csv",
     "references/data/强条条文库-原文增补.csv",
+    "references/data/规范清单-用户提供基准.txt",
     "references/data/网盘原文/供配电.txt", "references/data/网盘原文/弱电.txt",
     "references/data/网盘原文/火灾自动报警.txt", "references/data/网盘原文/照明.txt",
     "references/data/网盘原文/防雷接地.txt", "references/data/网盘原文/人防.txt",
@@ -48,6 +49,7 @@ REQUIRED_FILES = [
     "scripts/ingest_opinions.py", "scripts/verify_install.py",
     "scripts/consistency_check.py", "scripts/project_audit.py",
     "scripts/build_fulltext_augment.py", "scripts/build_spec_matrix.py", "scripts/sync_spec_stats.py",
+    "scripts/check_spec_coverage.py",
     "examples/示例-审查意见单.md", "examples/示例-依据明细.md", "examples/README.md",
 ]
 

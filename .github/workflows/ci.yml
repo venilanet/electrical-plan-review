@@ -37,6 +37,9 @@ jobs:
       - name: 5. 项目级闸门正负例自测
         run: python scripts/project_audit.py --self-test
 
+      - name: 5b. 规范清单覆盖率（防遗漏）
+        run: python scripts/check_spec_coverage.py
+
       - name: 6. 规范体系对照表可重建
         run: |
           python scripts/build_spec_matrix.py

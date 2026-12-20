@@ -19,7 +19,7 @@ for r in rows:
         continue
     if "核心" in rel:
         g = "电气核心"
-    elif "自动判定" in rel:
+    elif "自动判定" in rel or "条件触发" in rel:
         g = "条件触发"
     else:
         g = "电气相关"
