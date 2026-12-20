@@ -31,17 +31,30 @@ REQUIRED_FILES = [
     "references/意见单规范.md", "references/意见措辞.md", "references/条文回链.md",
     "references/强条清单接入.md", "references/载流量核查.md",
     "references/常见问题审查清单.md",
+    # 1.0.13/1.0.14 新增核心文件（执行可靠性架构）
+    "references/审查执行台账.md", "references/跨专业接口审查.md",
+    "references/规范体系对照表.md",
+    "assets/审查执行台账-模板.csv", "assets/适用检查项清单-模板.csv",
     "references/data/规范主库.csv", "references/data/强条条文库.csv",
+    "references/data/强条条文库-原文增补.csv",
+    "references/data/网盘原文/供配电.txt", "references/data/网盘原文/弱电.txt",
+    "references/data/网盘原文/火灾自动报警.txt", "references/data/网盘原文/照明.txt",
+    "references/data/网盘原文/防雷接地.txt", "references/data/网盘原文/人防.txt",
+    "references/data/网盘原文/节能绿建.txt",
     "references/data/开关导线匹配表-示例.csv",
     "references/data/载流量修正-示例.csv", "references/data/强条清单-模板.csv",
     "references/data/README.md",
     "scripts/render_vector_pdf.py", "scripts/build_opinion_xlsx.py",
     "scripts/ingest_opinions.py", "scripts/verify_install.py",
-    "scripts/consistency_check.py",
+    "scripts/consistency_check.py", "scripts/project_audit.py",
+    "scripts/build_fulltext_augment.py", "scripts/build_spec_matrix.py", "scripts/sync_spec_stats.py",
     "examples/示例-审查意见单.md", "examples/示例-依据明细.md", "examples/README.md",
 ]
 
-DEPS = ["fitz", "openpyxl", "bs4", "lxml", "olefile"]
+# 必需依赖（缺任一则功能不可用，FAIL）；可选依赖（仅增强，WARN）
+DEPS_REQUIRED = ["openpyxl"]  # 出单脚本必需
+DEPS_OPTIONAL = ["fitz", "bs4", "lxml", "olefile"]  # PDF渲染/旧doc解析增强
+DEPS = DEPS_REQUIRED + DEPS_OPTIONAL
 
 # 隐私扫描只写通用模式，绝不写入任何具体人名、账号、编号或本机路径。
 # 如需追加本机专属词，请在 scripts/private_patterns.txt 自行填写（该文件已被 .gitignore 忽略）。
@@ -145,12 +158,16 @@ def static_checks() -> None:
                 hits.append(f"{f.relative_to(ROOT)}:{i} 绝对路径")
     check("无私有资料/绝对路径残留", not hits, "; ".join(hits[:8]))
 
-    # 依赖
+    # 依赖：必需缺失 FAIL，可选缺失 WARN（不再无条件 PASS）
     status = {d: ("OK" if importlib.util.find_spec(d) else "MISSING") for d in DEPS}
-    miss = [d for d, s in status.items() if s == "MISSING"]
-    check("Python 依赖", True,
-          "全部可用" if not miss else "可选依赖缺失：" + ", ".join(miss) +
+    miss_req = [d for d in DEPS_REQUIRED if status.get(d) == "MISSING"]
+    miss_opt = [d for d in DEPS_OPTIONAL if status.get(d) == "MISSING"]
+    check("Python 必需依赖", not miss_req,
+          "全部可用" if not miss_req else "必需依赖缺失：" + ", ".join(miss_req) +
           "（执行 pip install -r requirements.txt）")
+    if miss_opt:
+        # 可选依赖只提示，不计入失败；用 check(name, True) 保持计数但标明 WARN
+        check("Python 可选依赖", True, "WARN 缺失（仅增强功能）：" + ", ".join(miss_opt))
 
 
 def smoke() -> dict[str, bool]:

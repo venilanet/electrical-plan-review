@@ -335,10 +335,11 @@ def check_b(root: Path, rep: Report) -> None:
                     fix="重跑 build_gb55_fulltext.py 从网盘原文回填")
             tiers = collections.Counter(
                 (r.get("可信度T", "") or "").split("-")[0] for r in aug_rows)
-            rep.add("B", "原文增补 T2=456/T5=54/T4=131（7份原文全入库）",
-                    tiers.get("T2") == 456 and tiers.get("T5") == 54 and tiers.get("T4") == 131,
+            rep.add("B", "原文增补 T2=446/T5=51/T4=131/T6=13（互斥，7份原文全入库）",
+                    tiers.get("T2") == 446 and tiers.get("T5") == 51
+                    and tiers.get("T4") == 131 and tiers.get("T6") == 13,
                     f"实为 {dict(tiers)}", loc=AUG_PATH,
-                    fix="核规范号+条文号双匹配与交叉校验，疑错配降 T5；确认7份网盘原文均已落盘")
+                    fix="核规范号+条文号双匹配与交叉校验；F类必须标T6不得提级T2；确认7份网盘原文均已落盘")
             no_text = [r.get("编号") for r in aug_rows
                        if r.get("可信度T", "").startswith("T2") and not r.get("原文全文", "").strip()]
             rep.add("B", "T2 条目均有原文全文", not no_text,
@@ -348,6 +349,20 @@ def check_b(root: Path, rep: Report) -> None:
             rep.add("B", "原文增补表存在（1.0.14 用户提供汇编原文）", False,
                     f"未找到 {AUG_PATH}", loc=AUG_PATH,
                     fix="从 05-强条清单/00-网盘原文 提取并落盘")
+
+    # 文档统计数字必须与 CSV 一致（第三方复核 P1-7：防止手工维护数字不同步）
+    doc = root / "references" / "规范库.md"
+    if doc.is_file():
+        dtxt = doc.read_text(encoding="utf-8")
+        total_ok = f"{len(rows)} 条去重规范" in dtxt
+        m = re.search(r"统计（[^\n]*）：规范现行状态[^\n]*\n条文核实状态[^\n]*。", dtxt)
+        stats_ok = bool(m)
+        if stats_ok:
+            stats_ok = (f"现行 {sum(1 for r in rows if r.get('规范现行状态')=='现行')}" in m.group(0)
+                        and f"条文号待核 {sum(1 for r in rows if r.get('条文核实状态')=='条文号待核')}" in m.group(0))
+        rep.add("B", "规范库.md 统计数字与CSV一致", total_ok and stats_ok,
+                f"主库 {len(rows)} 条；数字一致={total_ok and stats_ok}", loc="references/规范库.md",
+                fix="运行 scripts/sync_spec_stats.py --write 自动回写统计")
 
 
 # ---------------------------------------------------------------- C 结构化意见证据

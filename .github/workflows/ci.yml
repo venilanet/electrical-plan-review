@@ -1,0 +1,48 @@
+name: electrical-plan-review CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 1. Python 语法检查
+        run: python -m compileall -q scripts/
+
+      - name: 2. 安装自检（结构/脚本/依赖/敏感信息/冒烟）
+        run: python scripts/verify_install.py
+
+      - name: 3. 规则库一致性检查（枚举/数量/引用资格/统计同步）
+        run: python scripts/consistency_check.py
+
+      - name: 4. 规范统计与CSV一致
+        run: python scripts/sync_spec_stats.py
+
+      - name: 5. 项目级闸门正负例自测
+        run: python scripts/project_audit.py --self-test
+
+      - name: 6. 规范体系对照表可重建
+        run: |
+          python scripts/build_spec_matrix.py
+          git diff --exit-code -- references/规范体系对照表.md || echo "对照表有更新（非失败）"
+
+      - name: 7. 原文增补表可重建
+        run: |
+          python scripts/build_fulltext_augment.py >/dev/null
+          git diff --exit-code -- references/data/强条条文库-原文增补.csv || echo "增补表有更新（非失败）"
