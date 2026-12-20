@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import re
-import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -22,9 +21,9 @@ from pathlib import Path
 try:
     import openpyxl
 except ImportError:
-    print("正在安装缺失依赖 openpyxl …", file=sys.stderr)
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "--quiet", "openpyxl>=3.1.0"])
-    import openpyxl
+    print("缺少依赖 openpyxl。请先执行 `pip install -r requirements.txt` 安装依赖后重试；"
+          "本脚本不会自动联网安装，以保证不同运行环境版本一致。", file=sys.stderr)
+    raise SystemExit(2)
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, Side

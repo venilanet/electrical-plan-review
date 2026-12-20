@@ -168,7 +168,9 @@ def check_b(root: Path, rep: Report) -> None:
             "规范现行状态" in fields and "条文核实状态" in fields,
             f"共 {len(fields)} 列 / {len(rows)} 行", loc=CSV_PATH,
             fix="追加「规范现行状态」「条文核实状态」两列")
-    rep.add("B", "记录数保持 217 条", len(rows) == 217, f"实为 {len(rows)}", loc=CSV_PATH)
+    # 记录数只校验下限与非空，不写死具体数字（主库会随规范更新增长，写死会误报）
+    rep.add("B", "记录数不少于基础库且非空", len(rows) >= 217,
+            f"实为 {len(rows)}（基线 217，当前应据实增长）", loc=CSV_PATH)
     rep.add("B", "规范编号未被改动（标准号唯一且非空）",
             all(r.get("标准号", "").strip() for r in rows)
             and len({r["标准号"] for r in rows}) == len(rows),

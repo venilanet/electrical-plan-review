@@ -186,11 +186,36 @@ def extract_meta(plain: str) -> dict[str, str]:
     return meta
 
 
+# 自动脱敏：产物默认不保留真实人名/单位/电话/工程编号（第三方审查要求）。
+# 规则化替换 + 从 meta 提取的专有值替换；--no-redact 可关闭（仅限本地受控环境）。
+_REDACT_PATTERNS = [
+    (re.compile(r"1[3-9]\d{9}"), "[手机号]"),                       # 手机号
+    (re.compile(r"\b\d{17}[\dXx]\b"), "[身份证号]"),                 # 身份证
+    (re.compile(r"\b0\d{2,3}-?\d{7,8}\b"), "[电话]"),                # 座机
+    (re.compile(r"[\w.\-]+@[\w.\-]+\.\w+"), "[邮箱]"),                # 邮箱
+    (re.compile(r"\b\d{6,}\b"), "[编号]"),                            # 长数字编号
+]
+
+def redact(text: str, meta: dict[str, str] | None = None) -> str:
+    for pat, repl in _REDACT_PATTERNS:
+        text = pat.sub(repl, text)
+    if meta:
+        # 先替换长值再替换短值，避免部分覆盖
+        for key in ["工程名称", "建设单位", "设计单位", "工程编号", "审查人"]:
+            val = (meta.get(key, "") or "").strip()
+            if len(val) >= 2 and val not in ("[手机号]", "[编号]"):
+                text = text.replace(val, f"[{key}]")
+    return text
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="自备 .doc 意见单批量结构化（只读源文件）")
     ap.add_argument("--src", required=True, type=Path, help="存放 .doc 意见单的目录")
     ap.add_argument("--dst", required=True, type=Path, help="产物输出目录")
+    ap.add_argument("--no-redact", action="store_true",
+                    help="关闭自动脱敏（默认开启；仅限本地受控环境，产物不得直接入库）")
     args = ap.parse_args()
+    do_redact = not args.no_redact
 
     src: Path = args.src.expanduser().resolve()
     dst: Path = args.dst.expanduser().resolve()
@@ -227,20 +252,28 @@ def main() -> int:
         std_nums = re.findall(r"GB\s?/?T?\s?\d{4,5}(?:[-—]\d{4})?", plain, re.I)
         drawings = re.findall(r"\b[A-Z]{2,3}-[A-Z]{0,3}\d*[A-Za-z0-9#-]*", plain)
 
-        out_name = f"{idx:02d}_{re.sub(r'[\\\\/:*?\"<>|]', '_', p.stem)[:40]}.md"
+        # 脱敏：文件名/标题/表格正文统一处理；--no-redact 时保留原文
+        display_stem = redact(p.stem, meta) if do_redact else p.stem
+        display_name = redact(p.name, meta) if do_redact else p.name
+        safe_stem = re.sub(r'[\\/:*?"<>|\[\]]', '_', display_stem)[:40]
+        out_rows = [[redact(c, meta) for c in r] for r in rows] if do_redact else rows
+        redact_note = ("- 脱敏状态：**已自动脱敏**（手机号/身份证/电话/邮箱/工程名/单位/审查人）"
+                       if do_redact else "- 脱敏状态：**未脱敏**（--no-redact），禁止直接入库")
+        out_name = f"{idx:02d}_{safe_stem}.md"
         body = [
-            f"# 电气专业审查意见单 · {p.stem}",
+            f"# 电气专业审查意见单 · {display_stem}",
             "",
-            f"- 源文件名：`{p.name}`（原始路径未写入产物，便于脱敏归档）",
+            f"- 源文件名：`{display_name}`（原始路径未写入产物）",
             f"- 真实格式：{kind} / {enc}",
             f"- 提取状态：{status}",
             f"- 提取日期：{date.today().isoformat()}",
             f"- 原始大小：{len(raw):,} 字节；抽取行数：{len(rows)}",
-            "> ⚠️ 原文可能含真实人名、单位、电话、工程编号；入库或引用前须脱敏。",
+            redact_note,
+            "> ⚠️ 自动脱敏为规则匹配，可能遗漏；入库或引用前仍须人工复核。",
             "",
             f"## 结构化内容（{len(rows)} 行）",
             "",
-            md_table(rows),
+            md_table(out_rows),
             "",
             "## 引用规范（自动抽取，需人工校对）",
             "",
