@@ -84,8 +84,30 @@ def load_csv_sources(flags: dict) -> list[dict]:
     return out
 
 def load_md_sources(flags: dict) -> list[dict]:
-    """解析 md 表格 ID：C01-C143（常见问题）、强条索引26项、跨专业E01-E08"""
+    """解析 md 表格 ID：C01-C143（常见问题）、强条索引26项、跨专业E01-E08、正推120（P01-01…）"""
     out = []
+    # 正推 120 项（审查要点-细化.md，12 组×10 项；无显式 ID，按组号+行序号生成稳定 ID Pnn-nn）
+    p = REFS / "审查要点-细化.md"
+    if p.is_file():
+        group = 0
+        seq = 0
+        for line in p.read_text(encoding="utf-8").splitlines():
+            g = re.match(r"^##\s+[一二三四五六七八九十]+[、\s]*(\d+)\s", line.strip())
+            if g:
+                group = int(g.group(1))
+                seq = 0
+                continue
+            if not line.strip().startswith("|"):
+                continue
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if len(cells) < 4 or cells[0] in ("审查项", "---") or set(cells[0]) <= set("-: "):
+                continue
+            if not group or not cells[0]:
+                continue
+            seq += 1
+            out.append({"检查项ID": f"P{group:02d}-{seq:02d}", "来源": "正推细化表",
+                        "检查项摘要": cells[0][:60], "适用条件": cells[3][:40] if cells[3] else "通用",
+                        "风险等级": "L2", "是否适用": "适用"})
     # C01-C143 常见问题反查
     p = REFS / "常见问题审查清单.md"
     if p.is_file():
@@ -134,6 +156,8 @@ def main() -> int:
     ap.add_argument("--tags-file", type=Path, help="项目标签文件（每行一个标签）")
     ap.add_argument("--out", type=Path, required=True, help="工程目录（写入 适用检查项清单.csv）")
     ap.add_argument("--sample-rate", type=float, default=10.0, help="L3长尾抽查比例%%，默认10")
+    ap.add_argument("--checkpoint", type=Path, help="断点续跑指纹文件（记录上次生成的行指纹；无变化则跳过重写）")
+    ap.add_argument("--evidence-dir", type=Path, help="证据文件目录（存在性抽查：台账裁切图路径是否真实存在）")
     args = ap.parse_args()
 
     tags: set[str] = set()
@@ -147,14 +171,43 @@ def main() -> int:
 
     flags = parse_tags(tags)
     rows = load_csv_sources(flags) + load_md_sources(flags)
+    # 指纹去重：同一检查项ID+来源+摘要只保留一条（防多来源重复注入）
+    import hashlib
+    seen_fp = set()
+    dedup = []
+    for r in rows:
+        fp = hashlib.md5(f"{r['检查项ID']}|{r['来源']}|{r['检查项摘要']}".encode("utf-8")).hexdigest()
+        if fp in seen_fp:
+            continue
+        seen_fp.add(fp)
+        dedup.append(r)
+    rows = dedup
     # L3 长尾抽样率声明：标记抽查比例，但不删行（全量保留供人工核）
     args.out.mkdir(parents=True, exist_ok=True)
     outp = args.out / "适用检查项清单.csv"
     fields = ["检查项ID", "来源", "检查项摘要", "适用条件", "风险等级", "是否适用"]
-    with open(outp, "w", encoding="utf-8-sig", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=fields)
-        w.writeheader()
-        w.writerows(rows)
+    # checkpoint 断点续跑：指纹一致则跳过重写
+    import json
+    fp_all = hashlib.md5("|".join(hashlib.md5(
+        f"{r['检查项ID']}|{r['来源']}|{r['检查项摘要']}|{r['是否适用']}".encode("utf-8")).hexdigest()
+        for r in rows).encode("utf-8")).hexdigest()
+    skip = False
+    if args.checkpoint and args.checkpoint.is_file() and outp.is_file():
+        try:
+            prev = json.loads(args.checkpoint.read_text(encoding="utf-8"))
+            if prev.get("指纹") == fp_all and prev.get("标签") == sorted(tags):
+                skip = True
+        except (json.JSONDecodeError, OSError):
+            pass
+    if not skip:
+        with open(outp, "w", encoding="utf-8-sig", newline="") as f:
+            w = csv.DictWriter(f, fieldnames=fields)
+            w.writeheader()
+            w.writerows(rows)
+        if args.checkpoint:
+            args.checkpoint.parent.mkdir(parents=True, exist_ok=True)
+            args.checkpoint.write_text(json.dumps({"指纹": fp_all, "标签": sorted(tags), "行数": len(rows)},
+                                                  ensure_ascii=False, indent=2), encoding="utf-8")
     from collections import Counter
     risk = Counter(r["风险等级"] for r in rows)
     verdict = Counter(r["是否适用"].split("：")[0] for r in rows)
@@ -162,6 +215,18 @@ def main() -> int:
     print(f"  项目标签：{', '.join(sorted(tags))}")
     print(f"  总行 {len(rows)} | 风险 L1={risk.get('L1',0)} L2={risk.get('L2',0)} L3={risk.get('L3',0)}")
     print(f"  是否适用：{dict(verdict)}")
+    print(f"  指纹去重后 {len(rows)} 行" + ("；checkpoint 命中，跳过重写" if skip else ""))
+    if args.evidence_dir and args.evidence_dir.is_dir():
+        # 证据文件存在性抽查：台账裁切图路径是否真实存在（存在性，不校验内容）
+        led = args.out / "审查执行台账.csv"
+        if led.is_file():
+            lrows = list(csv.DictReader(open(led, encoding="utf-8-sig")))
+            paths = [(r.get("裁切图路径", "") or "").strip() for r in lrows if (r.get("裁切图路径", "") or "").strip()]
+            missing = [p for p in paths if not (args.evidence_dir / p).is_file() and not Path(p).is_file()]
+            print(f"  证据文件存在性抽查：声明 {len(paths)} 个，缺失 {len(missing)} 个" +
+                  (f"：{missing[:3]}" if missing else ""))
+        else:
+            print("  证据文件存在性抽查：无台账，跳过")
     print(f"  L3 长尾抽查率声明 {args.sample_rate}%（清单保留全量，抽查在台账执行时按率声明）")
     print("  纪律：模型只能标 N/A + 理由，不得删行；删行会被 project_audit.py G5 检出")
     return 0
