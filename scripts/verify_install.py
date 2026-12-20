@@ -49,7 +49,7 @@ REQUIRED_FILES = [
     "scripts/ingest_opinions.py", "scripts/verify_install.py",
     "scripts/consistency_check.py", "scripts/project_audit.py",
     "scripts/build_fulltext_augment.py", "scripts/build_spec_matrix.py", "scripts/sync_spec_stats.py",
-    "scripts/check_spec_coverage.py",
+    "scripts/check_spec_coverage.py", "scripts/build_scope.py",
     "examples/示例-审查意见单.md", "examples/示例-依据明细.md", "examples/README.md",
 ]
 

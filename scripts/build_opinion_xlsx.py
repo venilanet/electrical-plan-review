@@ -35,13 +35,54 @@ AIGC_NOTE = (
 )
 
 
+MAJORS = {"供配电", "照明", "消防配电", "火灾自动报警", "弱电智能化", "防雷接地", "人防", "节能绿建", "机电抗震"}
+SECTIONS = {"一", "二", "三", "四"}
+
+
 def parse_args() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="四段式四列审查意见单 Markdown → 可填写 xlsx")
     ap.add_argument("src", help="意见单 .md 路径")
     ap.add_argument("output", nargs="?", help="输出 .xlsx 路径；缺省为 md 同目录同名")
     ap.add_argument("--force", action="store_true", help="目标已存在时直接覆盖，不加时间戳")
     ap.add_argument("--no-aigc", action="store_true", help="不写入 AI 辅助生成标识")
+    ap.add_argument("--no-strict", action="store_true", help="跳过语义校验（专业标签/90字/段内序号），仅供历史数据出单")
     return ap.parse_args()
+
+
+def strict_check(body: list[list[str]]) -> None:
+    """语义校验：专业标签九选一、≤90字、四段序号连续。失败即 SystemExit。
+    标签口径：正文含【专业】即满足（字数按含标签全文计）。"""
+    errors: list[str] = []
+    sec_seq: dict[str, list[int]] = {s: [] for s in SECTIONS}
+    cur = ""
+    for i, r in enumerate(body, start=2):
+        a = (r[0] or "").strip()
+        if a in SECTIONS:
+            cur = a
+            continue
+        if not a.isdigit():
+            continue
+        text = (r[1] or "").strip()
+        if text == "无":
+            continue
+        # 专业标签九选一
+        tags = re.findall(r"【([^】]+)】", text)
+        if not tags:
+            errors.append(f"第{i}行缺【专业】标签（九选一：{'/'.join(sorted(MAJORS))}）")
+        else:
+            bad = [t for t in tags if t not in MAJORS]
+            if bad:
+                errors.append(f"第{i}行非法专业标签 {bad}（须九选一）")
+        # ≤90字（含标签全文）
+        if len(text) > 90:
+            errors.append(f"第{i}行 {len(text)} 字 > 90")
+        if cur:
+            sec_seq[cur].append(int(a))
+    for sec, seqs in sec_seq.items():
+        if seqs and seqs != list(range(1, len(seqs) + 1)):
+            errors.append(f"第{sec}段序号不连续：{seqs}")
+    if errors:
+        raise SystemExit("语义校验未通过（--no-strict 可跳过，仅供历史数据）：\n  " + "\n  ".join(errors[:20]))
 
 
 def xl_color(css_hex: str) -> str:
@@ -88,9 +129,11 @@ def parse_markdown(text: str) -> tuple[str, list[str], list[list[str]], list[tup
     return sheet_title, header, body, notes
 
 
-def build(src: Path, output: Path, *, aigc: bool) -> tuple[list[list[str]], Path]:
+def build(src: Path, output: Path, *, aigc: bool, strict: bool = True) -> tuple[list[list[str]], Path]:
     text = src.read_text(encoding="utf-8")
     sheet_title, header, body, notes = parse_markdown(text)
+    if strict:
+        strict_check(body)
 
     if aigc:
         notes.append(("生成方式", "AI 辅助生成（须人工复核）"))
@@ -250,7 +293,7 @@ def main() -> int:
 
     text = src.read_text(encoding="utf-8")
     _, header, body, _ = parse_markdown(text)
-    build(src, output, aigc=not args.no_aigc)
+    build(src, output, aigc=not args.no_aigc, strict=not args.no_strict)
     verify(output, header, body)
     print(f"OK -> {output}")
     print(f"  主表：标题行 1 / 表头行 2 / 数据 3-{2 + len(body)}（{len(body)} 行）")

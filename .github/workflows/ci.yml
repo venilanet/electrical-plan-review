@@ -44,6 +44,11 @@ jobs:
       - name: 5b. 规范清单覆盖率（防遗漏）
         run: python scripts/check_spec_coverage.py
 
+      - name: 5c. 适用清单确定性生成冒烟
+        run: |
+          python scripts/build_scope.py --tags "住宅,消防,人防" --out .ci-scope
+          test -s .ci-scope/适用检查项清单.csv
+
       - name: 6. 规范体系对照表可重建
         run: |
           python scripts/build_spec_matrix.py

@@ -1,0 +1,170 @@
+# -*- coding: utf-8 -*-
+"""适用检查项清单生成器（确定性生成，杜绝模型自筛分母）
+用法：
+  python scripts/build_scope.py --tags "住宅,消防,人防" --out <工程目录>
+  python scripts/build_scope.py --tags-file <工程目录>/项目标签.txt --out <工程目录>
+
+从各来源 CSV/MD 提取检查项 ID + 适用条件，按项目标签确定性生成「适用检查项清单.csv」。
+模型只能对生成的行标 N/A + 理由，**不得删行**；删行会被 project_audit.py G5 检出。
+风险三级：
+  L1 强条/安全必查 → 逐项必查
+  L2 一般项 → 系统触发（命中项目标签的系统才需查）
+  L3 长尾 → 按抽样率抽查，须声明抽样率
+输出：适用检查项清单.csv（检查项ID,来源,检查项摘要,适用条件,风险等级,是否适用）
+"""
+from __future__ import annotations
+import argparse, csv, os, re, sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DATA = ROOT / "references" / "data"
+REFS = ROOT / "references"
+
+# CSV来源：(文件, ID列, 摘要列, 适用条件列, 风险等级)
+CSV_SOURCES = [
+    ("强条条文库.csv", "编号", "要点摘录", "专业", "L1"),
+    ("校审提纲-电气-2025.04.csv", "库内编号", "要点摘录", "专篇", "L2"),
+    ("校审提纲-智能化-2025.04.csv", "库内编号", "要点摘录", "专篇", "L2"),
+    ("广东消防答疑-电气-2023.csv", "库内编号", "问题", "小节", "L2"),
+    ("电气常见问题汇编-2024.csv", "库内编号", "检查点", "小节", "L2"),
+    ("管控要点-电气设计-566条.csv", "库内编号", "检查点", "分类", "L3"),
+]
+
+def parse_tags(tags: set[str]) -> dict:
+    """从标签推导触发的系统/建筑类型关键词"""
+    return {
+        "消防": any(t in tags for t in ("消防", "火灾自动报警", "火报", "应急照明", "消防配电")),
+        "人防": any(t in tags for t in ("人防", "防空地下室")),
+        "防雷": any("防雷" in t or "接地" in t for t in tags),
+        "智能化": any(t in tags for t in ("智能化", "弱电", "安防", "综合布线")),
+        "住宅": any("住宅" in t for t in tags),
+        "医疗": any("医疗" in t or "医院" in t for t in tags),
+        "教育": any("教育" in t or "学校" in t or "幼儿园" in t for t in tags),
+        "工业": any(t in tags for t in ("工业", "厂房", "防爆", "石油", "化工")),
+        "光伏充电": any(t in tags for t in ("光伏", "充电", "储能")),
+        "节能绿建": any("节能" in t or "绿建" in t for t in tags),
+    }
+
+def applicability(cond: str, flags: dict) -> str:
+    """根据适用条件文本与项目标签，返回 适用/不适用 判定理由（不删行）"""
+    c = cond or ""
+    if any(k in c for k in ("人防", "防空")) and not flags["人防"]:
+        return "不适用：非人防项目"
+    if any(k in c for k in ("消防", "火灾", "应急照明")) and not flags["消防"]:
+        return "不适用：无消防系统"
+    if any(k in c for k in ("防雷", "接地")) and not flags["防雷"]:
+        return "不适用：无防雷专项"
+    if any(k in c for k in ("智能化", "弱电", "安防", "综合布线")) and not flags["智能化"]:
+        return "不适用：无智能化系统"
+    if any(k in c for k in ("防爆", "石油", "化工", "爆炸")) and not flags["工业"]:
+        return "不适用：非工业/防爆项目"
+    if any(k in c for k in ("光伏", "充电", "储能")) and not flags["光伏充电"]:
+        return "不适用：无光伏/充电/储能"
+    if any(k in c for k in ("医疗", "医院")) and not flags["医疗"]:
+        return "不适用：非医疗建筑"
+    if any(k in c for k in ("教育", "学校", "幼儿园")) and not flags["教育"]:
+        return "不适用：非教育建筑"
+    return "适用"
+
+def load_csv_sources(flags: dict) -> list[dict]:
+    out = []
+    for fn, idcol, sumcol, condcol, risk in CSV_SOURCES:
+        p = DATA / fn
+        if not p.is_file():
+            continue
+        for r in csv.DictReader(open(p, encoding="utf-8-sig")):
+            rid = (r.get(idcol, "") or "").strip()
+            if not rid:
+                continue
+            cond = (r.get(condcol, "") or "").strip()
+            summary = (r.get(sumcol, "") or "")[:60].replace("\n", " ")
+            verdict = applicability(cond, flags)
+            out.append({"检查项ID": rid, "来源": fn.replace(".csv", ""), "检查项摘要": summary,
+                        "适用条件": cond, "风险等级": risk, "是否适用": verdict})
+    return out
+
+def load_md_sources(flags: dict) -> list[dict]:
+    """解析 md 表格 ID：C01-C143（常见问题）、强条索引26项、跨专业E01-E08"""
+    out = []
+    # C01-C143 常见问题反查
+    p = REFS / "常见问题审查清单.md"
+    if p.is_file():
+        for line in p.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"^\|\s*(C\d{2,3})\s*\|([^|]*)\|", line.strip())
+            if m:
+                out.append({"检查项ID": m.group(1), "来源": "常见问题反查143",
+                            "检查项摘要": m.group(2).strip()[:60], "适用条件": "通用",
+                            "风险等级": "L2", "是否适用": "适用"})
+    # 跨专业 E01-E08（全部 L1 必查接口）
+    p = REFS / "跨专业接口审查.md"
+    if p.is_file():
+        for line in p.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"^\|\s*(E\d{2})\s*\|([^|]*)\|", line.strip())
+            if m:
+                out.append({"检查项ID": m.group(1), "来源": "跨专业接口",
+                            "检查项摘要": m.group(2).strip()[:60], "适用条件": "跨专业接口",
+                            "风险等级": "L1", "是否适用": "适用"})
+    # 强条索引 26 项（编号 1-26，前缀 L0）
+    p = REFS / "强条索引.md"
+    if p.is_file():
+        in_table = False
+        for line in p.read_text(encoding="utf-8").splitlines():
+            if "26" in line and "审查项" in line and line.strip().startswith("|"):
+                in_table = True
+            m = re.match(r"^\|\s*(\d{1,2})\s*\|([^|]*)\|", line.strip())
+            if in_table and m and 1 <= int(m.group(1)) <= 26:
+                out.append({"检查项ID": f"L0-{int(m.group(1)):02d}", "来源": "强条索引26项",
+                            "检查项摘要": m.group(2).strip()[:60], "适用条件": "通规逐条",
+                            "风险等级": "L1", "是否适用": "适用"})
+        # 去重 L0（md 里其他表格也有 1-26 数字行）
+        seen = set()
+        dedup = []
+        for x in out:
+            if x["来源"] == "强条索引26项":
+                if x["检查项ID"] in seen:
+                    continue
+                seen.add(x["检查项ID"])
+            dedup.append(x)
+        out = dedup
+    return out
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="适用检查项清单生成器（确定性，防模型自筛分母）")
+    ap.add_argument("--tags", help="逗号分隔的项目标签，如 住宅,消防,人防")
+    ap.add_argument("--tags-file", type=Path, help="项目标签文件（每行一个标签）")
+    ap.add_argument("--out", type=Path, required=True, help="工程目录（写入 适用检查项清单.csv）")
+    ap.add_argument("--sample-rate", type=float, default=10.0, help="L3长尾抽查比例%%，默认10")
+    args = ap.parse_args()
+
+    tags: set[str] = set()
+    if args.tags:
+        tags |= {t.strip() for t in args.tags.split(",") if t.strip()}
+    if args.tags_file and args.tags_file.is_file():
+        tags |= {ln.strip() for ln in args.tags_file.read_text(encoding="utf-8").splitlines() if ln.strip()}
+    if not tags:
+        print("[ERROR] 未提供项目标签（--tags 或 --tags-file）", file=sys.stderr)
+        return 2
+
+    flags = parse_tags(tags)
+    rows = load_csv_sources(flags) + load_md_sources(flags)
+    # L3 长尾抽样率声明：标记抽查比例，但不删行（全量保留供人工核）
+    args.out.mkdir(parents=True, exist_ok=True)
+    outp = args.out / "适用检查项清单.csv"
+    fields = ["检查项ID", "来源", "检查项摘要", "适用条件", "风险等级", "是否适用"]
+    with open(outp, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields)
+        w.writeheader()
+        w.writerows(rows)
+    from collections import Counter
+    risk = Counter(r["风险等级"] for r in rows)
+    verdict = Counter(r["是否适用"].split("：")[0] for r in rows)
+    print(f"适用检查项清单已生成：{outp}")
+    print(f"  项目标签：{', '.join(sorted(tags))}")
+    print(f"  总行 {len(rows)} | 风险 L1={risk.get('L1',0)} L2={risk.get('L2',0)} L3={risk.get('L3',0)}")
+    print(f"  是否适用：{dict(verdict)}")
+    print(f"  L3 长尾抽查率声明 {args.sample_rate}%（清单保留全量，抽查在台账执行时按率声明）")
+    print("  纪律：模型只能标 N/A + 理由，不得删行；删行会被 project_audit.py G5 检出")
+    return 0
+
+if __name__ == "__main__":
+    sys.exit(main())
