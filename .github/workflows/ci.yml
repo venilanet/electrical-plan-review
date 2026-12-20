@@ -49,6 +49,9 @@ jobs:
           python scripts/build_scope.py --tags "住宅,消防,人防" --out .ci-scope
           test -s .ci-scope/适用检查项清单.csv
 
+      - name: 5d. Benchmark 基线评测（每版必跑，结果写日志）
+        run: python scripts/benchmark_eval.py
+
       - name: 6. 规范体系对照表可重建
         run: |
           python scripts/build_spec_matrix.py

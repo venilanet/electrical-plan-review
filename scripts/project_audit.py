@@ -134,6 +134,20 @@ def audit(project: Path, full: bool = False) -> Report:
     dup = [k for k, v in Counter(ids).items() if v > 1]
     rep.add("G1", "检查项ID全局唯一", not dup, f"重复 {dup[:5]}", "多来源保留各自ID，不得覆盖")
 
+    # G1b：图元级可选字段格式校验（空值兼容旧数据，不报错）
+    bad_coord, bad_clip = [], []
+    for i, r in enumerate(rows):
+        coord = (r.get("坐标", "") or "").strip()
+        if coord and not re.match(r"^\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?(?:\s*,\s*-?\d+(?:\.\d+)?\s*,\s*-?\d+(?:\.\d+)?)?\s*$", coord):
+            bad_coord.append((i + 2, r.get("检查项ID"), coord))
+        clip = (r.get("裁切图路径", "") or "").strip()
+        if clip and not re.search(r"\.(png|jpg|jpeg|webp|tif|tiff)$", clip, re.I):
+            bad_clip.append((i + 2, r.get("检查项ID"), clip))
+    rep.add("G1b", "图元坐标格式合法（可选字段）", not bad_coord,
+            f"非法 {len(bad_coord)}：{bad_coord[:5]}", "坐标写 x,y 或 x,y,w,h（归一化或像素，单位在接口说明注明）")
+    rep.add("G1b", "裁切图路径格式合法（可选字段）", not bad_clip,
+            f"非法 {len(bad_clip)}：{bad_clip[:5]}", "裁切图路径须为 .png/.jpg/.jpeg/.webp/.tif 图片路径")
+
     # G2：PASS/FAIL 必须有证据四项 + 规范依据必填
     no_evidence, no_basis = [], []
     for i, r in enumerate(rows):

@@ -393,6 +393,7 @@ agent_created: true
 | `references/审查执行台账.md` | **执行审计**：六态枚举（PASS/FAIL/BLOCKED/UNREADABLE/N/A/NOT_RUN）、每检查项绑证据、NOT_RUN 不得自动变 PASS、适用检查项清单算覆盖率、两种模式（台账/完整出单）、覆盖表由台账生成 |
 | `references/规范体系对照表.md` | **防漏加载校验**：从主库自动生成，按电气核心/条件触发/电气相关 + 建筑类型列出应加载规范，审查时逐项确认或写排除理由 |
 | `references/审查防漏与流程优化.md` | 165 本基准清单核对结论、三层防漏机制、后续审查困难点与五条流程优化建议 |
+| `references/图元级核查接口说明.md` | 图元句柄/坐标/裁切图路径三个可选台账字段的格式契约，只定义接口不引 DWG 解析库 |
 | `references/跨专业接口审查.md` | **第 10 横向维度**：8 类接口（建筑/结构/给排水/暖通/电梯/消防/工艺/光伏充电）+ 消防联动因果矩阵，不改四段版式 |
 | `references/载流量核查.md` | 13 项回路核查清单、常见误判、读图要求 |
 | `references/常见问题审查清单.md` | **反查**：12 组 143 项、判定纪律 D1～D9、不提清单、覆盖度自检 |
@@ -409,4 +410,5 @@ agent_created: true
 | `scripts/check_spec_coverage.py` | **规范清单覆盖自检**：核对使用者基准清单165本是否全部入库，缺一本即报错退出（CI 强制） |
 | `scripts/build_scope.py` | **适用清单确定性生成**：按项目标签从各来源 CSV/MD 生成适用检查项清单（约2000项、风险三级），模型只能标 N/A 不得删行 |
 | `scripts/sync_spec_stats.py` | 校验/回写规范库.md 统计数字，防文档与CSV不同步 |
+| `scripts/benchmark_eval.py` | **Benchmark 评测器**：对比审查结果与答案集算 Recall/Precision/错归段/编造条号，缺省跑零审查基线 |
 | `examples/` | 合成示例（虚构项目）：意见单、依据明细、出单说明 |

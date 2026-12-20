@@ -34,6 +34,7 @@ REQUIRED_FILES = [
     # 1.0.13/1.0.14 新增核心文件（执行可靠性架构）
     "references/审查执行台账.md", "references/跨专业接口审查.md",
     "references/规范体系对照表.md",
+    "references/审查防漏与流程优化.md", "references/图元级核查接口说明.md",
     "assets/审查执行台账-模板.csv", "assets/适用检查项清单-模板.csv",
     "references/data/规范主库.csv", "references/data/强条条文库.csv",
     "references/data/强条条文库-原文增补.csv",
@@ -49,7 +50,7 @@ REQUIRED_FILES = [
     "scripts/ingest_opinions.py", "scripts/verify_install.py",
     "scripts/consistency_check.py", "scripts/project_audit.py",
     "scripts/build_fulltext_augment.py", "scripts/build_spec_matrix.py", "scripts/sync_spec_stats.py",
-    "scripts/check_spec_coverage.py", "scripts/build_scope.py",
+    "scripts/check_spec_coverage.py", "scripts/build_scope.py", "scripts/benchmark_eval.py",
     "examples/示例-审查意见单.md", "examples/示例-依据明细.md", "examples/README.md",
 ]
 
