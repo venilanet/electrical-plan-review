@@ -170,7 +170,7 @@ electrical-plan-review/
 │   ├── 意见归类.md / 意见措辞.md / 意见单规范.md
 │   ├── 旧规范禁用清单.md / 条文回链.md / 载流量核查.md / 强条清单接入.md
 │   └── data/                     规范主库 CSV + 641 条分级条文库 + 示例数据表 + 自备清单模板
-├── scripts/                      render_vector_pdf / build_opinion_xlsx / ingest_opinions / verify_install / consistency_check
+├── scripts/                      render_vector_pdf / build_opinion_xlsx / ingest_opinions / verify_install / consistency_check / search_local_spec(本地库检索)
 ├── examples/                     合成示例（虚构项目）
 └── docs/                         架构重构任务书（唯一执行依据）+ 架构改造实施方案（现状盘点/阶段0回报/分阶段计划）
 ```
@@ -191,7 +191,8 @@ electrical-plan-review/
 | --- | --- | --- |
 | 自己的强条汇编 CSV | `references/data/强条清单.csv` | 强条优先审查时一并逐条核查；见 `references/强条清单接入.md` |
 | 载流量 / 开关导线原表 | `references/data/` 覆盖示例表 | 回路试算改用原表，结论仍须标「须核原表」 |
-| 本地规范正文阅读器 | 自备 | 只有正文章节确实有文字时才回链条文原文，否则标「条文号待核原书」 |
+| 本地规范正文阅读器（165 本） | 自备，路径配 `--index` 或 `EPR_SPEC_INDEX` | `python scripts/search_local_spec.py --index <库>/reader/search-index.js --code GB50054-2011 --clause 6.3.3` 精确取条文；详见 `references/本地规范库接入.md`。全文不进仓库，文本有 OCR 失真须人工核原书 |
+| DWG/DXF 原生解析 | 本机 `maiyulao-cad`（纯 Rust，已安装） | `maiyulao-cad doctor --json` 自检；7 verb 覆盖 inspect/query/measure/render/audit/diff/annotate；详见 `references/图元级核查接口说明.md` |
 | 历史 `.doc` 意见单 | 自备目录 | 用 `scripts/ingest_opinions.py --src ... --dst ...` 批量结构化，**原文件只读** |
 
 ---
