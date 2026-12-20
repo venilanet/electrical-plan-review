@@ -212,6 +212,14 @@ def audit(project: Path, full: bool = False) -> Report:
         rep.add("G5", "适用检查项均有台账记录", not not_covered,
                 f"适用 {len(scoped_ids)} / 已建台账 {len(ledger_ids)} / 缺记录 {len(not_covered)}：{not_covered[:8]}",
                 "为缺失的适用检查项补台账；确不适用须在清单标 N/A 并写理由")
+        # 1.0.27 逐条提审闭环：台账行数 = 适用清单行数，双向差额非 0 报错。
+        # 多出的台账行（ledger - scope）说明清单漏生成或台账串项，同样阻断出单。
+        extra_ledger = sorted(ledger_ids - scoped_ids)
+        rep.add("G5", "台账行数与适用清单行数对账（逐条提审闭环）",
+                len(ledger_ids) == len(scoped_ids) and not extra_ledger,
+                f"清单 {len(scoped_ids)} / 台账 {len(ledger_ids)} / 差额 {len(ledger_ids)-len(scoped_ids)}；"
+                f"清单外台账 {len(extra_ledger)}：{extra_ledger[:8]}",
+                "适用项逐条建台账，不得删行也不得塞入清单外项；差额非0禁止出单")
         rep.add("G5", "适用项无 NOT_RUN（完整审查闸门）", not scope_not_run,
                 f"适用未执行 {len(scope_not_run)}：{scope_not_run[:8]}；覆盖率 {coverage}%",
                 "执行或标 BLOCKED/N/A；存在适用 NOT_RUN 不得标完整审查完成")
@@ -625,6 +633,17 @@ def self_test() -> int:
         orphan = [x for x in r10.errors if x["gate"] == "G2" and "关联意见编号" in x["name"]]
         ok = bool(orphan)
         print(f"[{'PASS' if ok else 'FAIL'}] 负例·台账模式孤立FAIL被拦：{len(orphan)} 错误")
+        if not ok:
+            failures += 1
+        # 负例8（1.0.27）：台账多出清单外行（ledger⊄scope）必须被 G5 行数对账拦截
+        p11 = t / "neg8"
+        mk(p11, header + good_row
+           + "Z999,强条条文库,供配电,GB 55024-2022 4.1.3,DS-01,3,右下,内容,PASS,符合,,,是,一-1\n",
+           scope)
+        r11 = audit(p11)
+        extra = [x for x in r11.errors if x["gate"] == "G5" and "台账行数" in x["name"]]
+        ok = bool(extra)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·台账多出清单外行被拦：{len(extra)} 错误")
         if not ok:
             failures += 1
     print(f"自测结果：{'全部通过' if failures == 0 else str(failures) + ' 项失败'}")

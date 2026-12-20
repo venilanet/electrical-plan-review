@@ -94,10 +94,13 @@ def build(scope: Path, out: Path) -> dict:
     excluded_books = []
     for r, mp in zip(rows, mapping):
         verdict = (r.get("是否适用", "") or "").split("：")[0]
+        # 1.0.27：必备专业默认适用值为"适用（必备专业默认排查…）"，旧 split("：")[0]
+        # 会把整串当非"适用"→误判排除书；改用 startswith 兼容两种值。
+        is_applicable = verdict == "适用" or verdict.startswith("适用（")
         c = mp["规范号"]
         if c == "—":
             continue
-        if verdict == "适用":
+        if is_applicable:
             applicable_books.add(c)
         else:
             excluded_books.append((c, (r.get("适用条件", "") or "")[:60]))

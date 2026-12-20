@@ -172,7 +172,7 @@ electrical-plan-review/
 │   ├── 意见归类.md / 意见措辞.md / 意见单规范.md
 │   ├── 旧规范禁用清单.md / 条文回链.md / 载流量核查.md / 强条清单接入.md
 │   └── data/                     规范主库 CSV + 641 条分级条文库 + 示例数据表 + 自备清单模板
-├── scripts/                      render_vector_pdf / build_opinion_xlsx / ingest_opinions / verify_install / consistency_check / search_local_spec(本地库检索)
+├── scripts/                      render_vector_pdf / build_opinion_xlsx / ingest_opinions / verify_install / consistency_check / search_local_spec(本地库检索) / build_scope / build_funnel / build_coverage_summary / build_checklist_sheets / build_review_checklist / project_audit / benchmark_eval
 ├── examples/                     合成示例（虚构项目）
 └── docs/                         架构重构任务书（唯一执行依据）+ 架构改造实施方案（现状盘点/阶段0回报/分阶段计划）
 ```

@@ -574,6 +574,33 @@ def three_gates(*, spec_applicable: bool, clause_verified: bool,
     return (not missing), missing
 
 
+def check_sources(root: Path, rep: Report) -> None:
+    """1.0.27：来源行数断言——复用 build_scope 的解析函数，任一核心来源为0/低于下限即报错。
+    防止「强条索引26项解析0行」静默漏源（第三方复检缺口）。"""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("epr_build_scope", root / "scripts" / "build_scope.py")
+        bs = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(bs)
+        # 全 True flags：断言"解析能力/来源行数"而非"某标签下适用性"，故不排除任何专业
+        all_flags = {k: True for k in bs.parse_tags(set()).keys()}
+        rows = bs.load_csv_sources(all_flags) + bs.load_md_sources(all_flags)
+    except Exception as e:
+        rep.add("S", "来源行数断言可执行（导入 build_scope 解析函数）", False, str(e),
+                fix="检查 scripts/build_scope.py 可导入")
+        return
+    cnt: dict[str, int] = {}
+    for r in rows:
+        cnt[r.get("来源", "")] = cnt.get(r.get("来源", ""), 0) + 1
+    EXPECT = {"强条索引26项": (26, 26), "正推细化表": (120, None),
+              "常见问题反查143": (143, 143), "强条条文库": (641, 641)}
+    for src, (lo, hi) in EXPECT.items():
+        n = cnt.get(src, 0)
+        ok = n >= lo and (hi is None or n == hi)
+        rep.add("S", f"来源解析行数 · {src}", ok, f"实为 {n}，需 {lo}{'~'+str(hi) if hi and hi!=lo else ('='+str(hi) if hi else '以上')}",
+                loc="scripts/build_scope.py", fix="检查源表是否被改动/表头是否变化导致解析为0")
+
+
 def check_f(root: Path, rep: Report, dates: list[date]) -> list[dict]:
     results = []
     for d in dates:
@@ -763,6 +790,7 @@ def main() -> int:
     check_b(root, rep)
     check_c(root, rep)
     check_d(root, rep)
+    check_sources(root, rep)
     dates_results = check_f(root, rep, dates)
 
     if args.json:

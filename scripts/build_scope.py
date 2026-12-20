@@ -45,25 +45,30 @@ def parse_tags(tags: set[str]) -> dict:
         "节能绿建": any("节能" in t or "绿建" in t for t in tags),
     }
 
+# 1.0.27：必备专业——每个建筑电气审查都应逐条排查，标签漏写不得整组剔除。
+# 触发性专业（人防/智能化/医疗/教育/工业/光伏）仍按标签排除，但逐条写理由。
+CORE_KEYWORDS = ("防雷", "接地", "消防", "火灾", "应急照明", "照明", "供配电", "配电")
+TRIGGER_RULES = [
+    (("人防", "防空"), "人防", "非人防项目"),
+    (("智能化", "弱电", "安防", "综合布线"), "智能化", "无智能化系统"),
+    (("防爆", "石油", "化工", "爆炸"), "工业", "非工业/防爆项目"),
+    (("光伏", "充电", "储能"), "光伏充电", "无光伏/充电/储能"),
+    (("医疗", "医院"), "医疗", "非医疗建筑"),
+    (("教育", "学校", "幼儿园"), "教育", "非教育建筑"),
+]
+
 def applicability(cond: str, flags: dict) -> str:
-    """根据适用条件文本与项目标签，返回 适用/不适用 判定理由（不删行）"""
+    """根据适用条件文本与项目标签，返回 适用/不适用 判定理由（不删行）。
+    1.0.27 修复：必备专业（防雷/接地/消防/火灾/应急照明/照明/供配电）默认适用，
+    不再因标签漏写整组排除；触发性专业按标签排除并逐条写理由。"""
     c = cond or ""
-    if any(k in c for k in ("人防", "防空")) and not flags["人防"]:
-        return "不适用：非人防项目"
-    if any(k in c for k in ("消防", "火灾", "应急照明")) and not flags["消防"]:
-        return "不适用：无消防系统"
-    if any(k in c for k in ("防雷", "接地")) and not flags["防雷"]:
-        return "不适用：无防雷专项"
-    if any(k in c for k in ("智能化", "弱电", "安防", "综合布线")) and not flags["智能化"]:
-        return "不适用：无智能化系统"
-    if any(k in c for k in ("防爆", "石油", "化工", "爆炸")) and not flags["工业"]:
-        return "不适用：非工业/防爆项目"
-    if any(k in c for k in ("光伏", "充电", "储能")) and not flags["光伏充电"]:
-        return "不适用：无光伏/充电/储能"
-    if any(k in c for k in ("医疗", "医院")) and not flags["医疗"]:
-        return "不适用：非医疗建筑"
-    if any(k in c for k in ("教育", "学校", "幼儿园")) and not flags["教育"]:
-        return "不适用：非教育建筑"
+    # 触发性专业：按标签排除（逐条写理由）
+    for kws, flag, reason in TRIGGER_RULES:
+        if any(k in c for k in kws) and not flags.get(flag):
+            return f"不适用：{reason}"
+    # 必备专业含触发词时默认适用（优先级高于触发词中的"消防/应急照明"）
+    if any(k in c for k in CORE_KEYWORDS):
+        return "适用（必备专业默认排查，标签漏写不整组剔除）"
     return "适用"
 
 def load_csv_sources(flags: dict) -> list[dict]:
@@ -127,13 +132,23 @@ def load_md_sources(flags: dict) -> list[dict]:
                             "检查项摘要": m.group(2).strip()[:60], "适用条件": "跨专业接口",
                             "风险等级": "L1", "是否适用": "适用"})
     # 强条索引 26 项（编号 1-26，前缀 L0）
+    # 触发条件：识别 L0 审查项表头（"# | 主题 | 审查动作"），而非依赖标题里恰含"26"字样。
+    # 1.0.27 修复：原条件 `"26" in line and "审查项" in line and startswith("|")` 永远不匹配
+    # （表头无 26、标题不以 | 开头），导致 26 项解析为 0 行、不进适用清单。
     p = REFS / "强条索引.md"
     if p.is_file():
         in_table = False
         for line in p.read_text(encoding="utf-8").splitlines():
-            if "26" in line and "审查项" in line and line.strip().startswith("|"):
+            s = line.strip()
+            # 表头："| # | 主题 | 审查动作 | 证据位置 | 依据 | 常见漏项 |"
+            if s.startswith("|") and re.match(r"^\|\s*#\s*\|\s*主题\s*\|", s):
                 in_table = True
-            m = re.match(r"^\|\s*(\d{1,2})\s*\|([^|]*)\|", line.strip())
+                continue
+            if in_table and s.startswith("|") and set(s) <= set("|-: "):
+                continue  # 分隔行
+            if in_table and not s.startswith("|"):
+                in_table = False  # 离开表格
+            m = re.match(r"^\|\s*(\d{1,2})\s*\|([^|]*)\|", s)
             if in_table and m and 1 <= int(m.group(1)) <= 26:
                 out.append({"检查项ID": f"L0-{int(m.group(1)):02d}", "来源": "强条索引26项",
                             "检查项摘要": m.group(2).strip()[:60], "适用条件": "通规逐条",
@@ -171,6 +186,27 @@ def main() -> int:
 
     flags = parse_tags(tags)
     rows = load_csv_sources(flags) + load_md_sources(flags)
+    # 1.0.27 来源行数断言：任一核心来源解析为 0 或低于下限 → fail-closed 报错退出，
+    # 防止「强条索引26项解析0行」这类静默漏源（第三方复检发现的缺口）。
+    SOURCE_MIN = {
+        "强条索引26项": 26,     # 必须精确 26
+        "正推细化表": 120,      # ≥120（实测130）
+        "常见问题反查143": 143, # 必须精确 143
+        "强条条文库": 641,      # 必须精确 641
+    }
+    src_count: dict[str, int] = {}
+    for r in rows:
+        src_count[r["来源"]] = src_count.get(r["来源"], 0) + 1
+    bad_source = []
+    for src, minimum in SOURCE_MIN.items():
+        n = src_count.get(src, 0)
+        exact = src in ("强条索引26项", "常见问题反查143", "强条条文库")
+        ok = (n == minimum) if exact else (n >= minimum)
+        if not ok:
+            bad_source.append(f"{src}={n}(需{'=' if exact else '>='}{minimum})")
+    if bad_source:
+        print("[ERROR] 来源行数断言失败（解析为0或低于下限，禁止生成清单）：" + "；".join(bad_source), file=sys.stderr)
+        return 2
     # 指纹去重：同一检查项ID+来源+摘要只保留一条（防多来源重复注入）
     import hashlib
     seen_fp = set()

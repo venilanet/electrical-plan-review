@@ -45,15 +45,16 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("output", nargs="?", help="输出 .xlsx 路径；缺省为 md 同目录同名")
     ap.add_argument("--force", action="store_true", help="目标已存在时直接覆盖，不加时间戳")
     ap.add_argument("--no-aigc", action="store_true", help="不写入 AI 辅助生成标识")
-    ap.add_argument("--no-strict", action="store_true", help="跳过语义校验（专业标签/90字/段内序号），仅供历史数据出单")
+    ap.add_argument("--no-strict", action="store_true", help="跳过语义校验（禁专业标签/90字/段内序号），仅供历史数据出单")
     ap.add_argument("--checklist-json", help="build_review_checklist.py 产出的 JSON；据此在 xlsx 加人工核查清单 sheet 与出单说明")
     ap.add_argument("--coverage-json", help="build_coverage_summary.py 产出的 JSON；据此在出单说明写覆盖四数与范围受限")
     return ap.parse_args()
 
 
 def strict_check(body: list[list[str]]) -> None:
-    """语义校验：专业标签九选一、≤90字、四段序号连续。失败即 SystemExit。
-    标签口径：正文含【专业】即满足（字数按含标签全文计）。"""
+    """语义校验：正文禁专业分类标签、≤90字、四段序号连续。失败即 SystemExit。
+    2026-12-21 使用者明确要求：正式意见单正文只写「图号：…」，不写【专业】/【供配电】等分类标签；
+    专业归属只记入依据明细/台账/逐条核查表。故此处由「必须带标签」改为「带分类标签即报错」。"""
     errors: list[str] = []
     sec_seq: dict[str, list[int]] = {s: [] for s in SECTIONS}
     cur = ""
@@ -67,15 +68,12 @@ def strict_check(body: list[list[str]]) -> None:
         text = (r[1] or "").strip()
         if text == "无":
             continue
-        # 专业标签九选一
+        # 正式意见单正文不得出现专业分类标签（【供配电】/【照明】…）
         tags = re.findall(r"【([^】]+)】", text)
-        if not tags:
-            errors.append(f"第{i}行缺【专业】标签（九选一：{'/'.join(sorted(MAJORS))}）")
-        else:
-            bad = [t for t in tags if t not in MAJORS]
-            if bad:
-                errors.append(f"第{i}行非法专业标签 {bad}（须九选一）")
-        # ≤90字（含标签全文）
+        bad = [t for t in tags if t in MAJORS]
+        if bad:
+            errors.append(f"第{i}行出现专业分类标签 {bad}；正式意见单不写专业标签，专业记入依据明细/台账")
+        # ≤90字
         if len(text) > 90:
             errors.append(f"第{i}行 {len(text)} 字 > 90")
         if cur:

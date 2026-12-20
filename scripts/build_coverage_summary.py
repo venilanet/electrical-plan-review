@@ -35,6 +35,18 @@ def main() -> int:
     rows = load_csv(args.ledger)
     not_run = sum(1 for r in rows if (r.get("状态", "") or "").strip() == "NOT_RUN")
     blocked = sum(1 for r in rows if (r.get("状态", "") or "").strip() in ("BLOCKED", "UNREADABLE"))
+    na_cnt = sum(1 for r in rows if (r.get("状态", "") or "").strip() == "N/A")
+    reviewed = sum(1 for r in rows if (r.get("状态", "") or "").strip() in ("PASS", "FAIL"))
+    # 1.0.27 逐条提审五数：强条适用条数单列（来源含"强条"或ID以G/L0开头）
+    def is_strong(r: dict) -> bool:
+        src = (r.get("来源", "") or "")
+        cid = (r.get("检查项ID", "") or "").strip()
+        return "强条" in src or cid.startswith("G") or cid.startswith("L0-")
+    strong_rows = [r for r in rows if is_strong(r)]
+    strong_applicable = sum(1 for r in strong_rows
+                            if (r.get("状态", "") or "").strip() != "N/A")
+    strong_reviewed = sum(1 for r in strong_rows
+                          if (r.get("状态", "") or "").strip() in ("PASS", "FAIL"))
 
     applicable_books = excluded_books = applicable_clauses = mapped_items = 0
     if args.funnel and args.funnel.is_dir():
@@ -64,9 +76,19 @@ def main() -> int:
         "已映射检查项数": mapped_items,
         "NOT_RUN数": not_run,
         "BLOCKED数": blocked,
+        "N/A数": na_cnt,
+        "逐条提审五数": {
+            "强条适用条数": strong_applicable,
+            "已审条数(PASS+FAIL)": reviewed,
+            "NOT_RUN": not_run,
+            "BLOCKED": blocked,
+            "N/A": na_cnt,
+        },
         "范围受限": limited,
         "出单说明": (f"适用规范 {applicable_books} 本（排除 {excluded_books} 本）/ 适用条文 {applicable_clauses} 条 / "
-                 f"已映射检查项 {mapped_items} 项 / NOT_RUN {not_run}、BLOCKED {blocked}"
+                 f"已映射检查项 {mapped_items} 项 / NOT_RUN {not_run}、BLOCKED {blocked}、N/A {na_cnt}"
+                 + "；逐条提审：强条适用 " + str(strong_applicable) + " 条 / 已审(PASS+FAIL) " + str(reviewed)
+                 + " 条 / NOT_RUN " + str(not_run) + " / BLOCKED " + str(blocked) + " / N/A " + str(na_cnt)
                  + ("；含 NOT_RUN，审查范围受限，不得标「完整审查完成」" if limited else "")),
     }
     if args.json_out:
