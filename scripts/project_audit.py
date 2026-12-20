@@ -113,11 +113,56 @@ def parse_opinions(text: str) -> dict[str, list[dict]]:
     return sections
 
 
+def check_panel_gate(project: Path, rep: Report) -> None:
+    """G9：配电系统图逐电箱逐回路（仅当工程目录存在 配电系统图-电箱回路清单.csv 时触发）。"""
+    # G9：配电系统图逐电箱逐回路（仅当工程目录存在 配电系统图-电箱回路清单.csv 时触发）
+    panel = project / "配电系统图-电箱回路清单.csv"
+    if panel.is_file():
+        prow, pcols = read_csv(panel)
+        need_cols = ["电箱编号", "回路编号", "回路用途", "判定", "判定说明", "需核实"]
+        missc = [c for c in need_cols if c not in pcols]
+        rep.add("G9", "回路清单必需列齐全", not missc, f"缺列 {missc}",
+                "对照 assets/配电系统图-电箱回路清单-模板.csv 补齐")
+        if not missc:
+            summary_p = project / "回路级核查汇总.json"
+            if not summary_p.is_file():
+                rep.add("G9", "存在回路清单须有逐电箱逐回路校核结果", False,
+                        "缺 回路级核查汇总.json",
+                        "跑 python scripts/check_panel_circuits.py --in 配电系统图-电箱回路清单.csv")
+            else:
+                try:
+                    sj = json.loads(summary_p.read_text(encoding="utf-8"))
+                except Exception as e:  # noqa: BLE001
+                    sj = {}
+                    rep.add("G9", "回路级核查汇总.json 可解析", False, str(e), "重跑 check_panel_circuits.py")
+                dist = Counter((r.get("判定", "") or "").strip() for r in prow)
+                bad_state = sorted({x for x in dist if x not in VALID_STATUS})
+                want_dist = {k: dist.get(k, 0) for k in VALID_STATUS}
+                same = (sj.get("回路行数") == len(prow)
+                        and isinstance(sj.get("判定分布"), dict)
+                        and all(int(sj["判定分布"].get(k, 0)) == want_dist[k] for k in VALID_STATUS))
+                rep.add("G9", "回路行数与判定分布同源对账", same and not bad_state,
+                        f"清单 {len(prow)} 行 / 汇总 {sj.get('回路行数')}；分布 {dict(dist)} / 汇总 {sj.get('判定分布')}；非法状态 {bad_state}",
+                        "重跑 check_panel_circuits.py；判定/判定说明由脚本写，不得手改")
+                no_why = [f"{r.get('电箱编号','')}/{r.get('回路编号','')}" for r in prow
+                          if (r.get("判定", "") or "").strip() in ("FAIL", "BLOCKED", "UNREADABLE")
+                          and not (r.get("判定说明", "") or "").strip()]
+                rep.add("G9", "FAIL/BLOCKED 回路须有判定说明", not no_why,
+                        f"缺说明 {len(no_why)}：{no_why[:6]}", "重跑校核脚本生成判定说明")
+                pending = [f"{r.get('电箱编号','')}/{r.get('回路编号','')}" for r in prow
+                           if (r.get("需核实", "") or "").strip().startswith("是")]
+                rep.add("G9", "候选行须逐行核实（需核实 已消项）", not pending,
+                        f"未核实行 {len(pending)}：{pending[:6]}",
+                        "候选行逐行对照渲染图/放大图确认后改 需核实=否；未消项不得当已核结论")
+
+
+
 def audit(project: Path, full: bool = False) -> Report:
     rep = Report()
     ledger = find_ledger(project)
     if ledger is None:
         rep.add("G0", "找到执行台账", False, "未找到 审查执行台账.csv", "按 assets/审查执行台账-模板.csv 建立")
+        check_panel_gate(project, rep)
         return rep
     rep.add("G0", "找到执行台账", True, ledger.name)
 
@@ -466,6 +511,7 @@ def audit(project: Path, full: bool = False) -> Report:
     else:
         rep.add("G8", "条文库存在以校验引用资格", False, f"未找到 {lib}", "恢复 强条条文库.csv")
 
+    check_panel_gate(project, rep)
     return rep
 
 
@@ -644,6 +690,51 @@ def self_test() -> int:
         extra = [x for x in r11.errors if x["gate"] == "G5" and "台账行数" in x["name"]]
         ok = bool(extra)
         print(f"[{'PASS' if ok else 'FAIL'}] 负例·台账多出清单外行被拦：{len(extra)} 错误")
+        if not ok:
+            failures += 1
+        # G9：逐电箱逐回路清单闸门（正例 / 缺汇总 / 行数不符 / 未消项 四个用例）
+        g9_header = ("图号,图框,电箱编号,电箱名称,回路编号,回路用途,相别,开关,整定In_A,极数,线缆规格,"
+                     "线缆截面_mm2,敷设方式,负荷Pe_kW,计算电流Ib_A,修正后载流量Iz_A,上级开关In_A,"
+                     "电能表额定最大电流_A,是否消防回路,过负荷保护动作,RCD_mA,判定,判定说明,关联意见,证据说明,需核实\n")
+        g9_row = ("DQ-X-01,14,DP1,,d1,照明,L1L2L3,25A/3P,25,3P,ZC-YJV-5×4,4,CT.SCE.WC,15,20,32,100,"
+                  ",,,,BLOCKED,BLOCKED 未提供修正后载流量 Iz,,x,否\n")
+        g9_sum = {"回路行数": 1, "判定分布": {"PASS": 0, "FAIL": 0, "BLOCKED": 1,
+                                              "UNREADABLE": 0, "N/A": 0, "NOT_RUN": 0}}
+        p12 = t / "g9_pos"; mk(p12, header + good_row, scope)
+        (p12 / "配电系统图-电箱回路清单.csv").write_text(g9_header + g9_row, encoding="utf-8")
+        (p12 / "回路级核查汇总.json").write_text(json.dumps(g9_sum, ensure_ascii=False), encoding="utf-8")
+        r12 = audit(p12)
+        g9e = [x for x in r12.errors if x["gate"] == "G9"]
+        ok = not g9e
+        print(f"[{'PASS' if ok else 'FAIL'}] 正例·逐电箱逐回路清单过G9：{len(g9e)} 错误")
+        if not ok:
+            for x in g9e:
+                print("   ", x["gate"], x["name"], x["detail"])
+            failures += 1
+        p13 = t / "g9_neg_nosum"; mk(p13, header + good_row, scope)
+        (p13 / "配电系统图-电箱回路清单.csv").write_text(g9_header + g9_row, encoding="utf-8")
+        r13 = audit(p13)
+        g9e = [x for x in r13.errors if x["gate"] == "G9" and "校核结果" in x["name"]]
+        ok = bool(g9e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·回路清单无校核结果被拦：{len(g9e)} 错误")
+        if not ok:
+            failures += 1
+        p14 = t / "g9_neg_state"; mk(p14, header + good_row, scope)
+        (p14 / "配电系统图-电箱回路清单.csv").write_text(g9_header + g9_row.replace("BLOCKED,BLOCKED 未提供修正后载流量 Iz", ",,"), encoding="utf-8")
+        (p14 / "回路级核查汇总.json").write_text(json.dumps(g9_sum, ensure_ascii=False), encoding="utf-8")
+        r14 = audit(p14)
+        g9e = [x for x in r14.errors if x["gate"] == "G9"]
+        ok = bool(g9e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·回路判定为空被拦：{len(g9e)} 错误")
+        if not ok:
+            failures += 1
+        p15 = t / "g9_neg_pending"; mk(p15, header + good_row, scope)
+        (p15 / "配电系统图-电箱回路清单.csv").write_text(g9_header + g9_row.replace(",x,否", ",x,是"), encoding="utf-8")
+        (p15 / "回路级核查汇总.json").write_text(json.dumps(g9_sum, ensure_ascii=False), encoding="utf-8")
+        r15 = audit(p15)
+        g9e = [x for x in r15.errors if x["gate"] == "G9" and "需核实" in x["name"]]
+        ok = bool(g9e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·候选未消项被拦：{len(g9e)} 错误")
         if not ok:
             failures += 1
     print(f"自测结果：{'全部通过' if failures == 0 else str(failures) + ' 项失败'}")

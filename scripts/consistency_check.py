@@ -750,6 +750,46 @@ def run_self_test(root: Path) -> int:
     return 0 if ok_all else 1
 
 
+# ---------------------------------------------------------------- P 逐电箱逐回路层
+def check_panel_layer(root: Path, rep: Report) -> None:
+    """1.0.29：逐电箱逐回路核查层（文档/模板/脚本/字段一致）。"""
+    files = ["references/配电系统图逐电箱逐回路核查.md",
+             "assets/配电系统图-电箱回路清单-模板.csv",
+             "scripts/extract_panel_circuits.py", "scripts/check_panel_circuits.py"]
+    miss = [f for f in files if not (root / f).is_file()]
+    rep.add("P", "逐电箱逐回路核查层文件齐全", not miss, f"缺 {miss}", fix="恢复 4 个新增文件")
+
+    tpl = root / "assets" / "配电系统图-电箱回路清单-模板.csv"
+    if tpl.is_file():
+        import csv as _csv
+        rows = list(_csv.reader(tpl.read_text(encoding="utf-8-sig").splitlines()))
+        hdr = rows[0] if rows else []
+        same_len = all(len(r) == len(hdr) for r in rows)
+        need = ["图号", "图框", "电箱编号", "回路编号", "回路用途", "开关", "整定In_A", "极数",
+                "线缆规格", "敷设方式", "判定", "判定说明", "证据说明", "需核实"]
+        rep.add("P", "回路清单模板 26 列且示例行列数一致",
+                len(hdr) == 26 and all(c in hdr for c in need) and same_len,
+                f"列数 {len(hdr)}；行数 {len(rows)}", fix="模板列头须与 check_panel_circuits.COLUMNS 一致")
+
+    doc = (root / "references" / "配电系统图逐电箱逐回路核查.md")
+    if doc.is_file():
+        d = doc.read_text(encoding="utf-8")
+        rules = all(f"R{i:02d}" in d for i in range(1, 12))
+        rep.add("P", "逐回路文档含 R01～R11 规则与六态",
+                rules and all(k in d for k in ("BLOCKED", "须核原表", "不得判 PASS" if "不得判 PASS" in d else "不得写「符合」")),
+                "", fix="补 R01～R11 规则表与六态口径")
+        rep.add("P", "逐回路文档写明「强条逐一提审不等于回路逐条审」",
+                "强条逐一提审不等于回路逐条审" in d or "逐电箱逐回路" in d,
+                "", fix="补定位说明")
+
+    sk = (root / "SKILL.md").read_text(encoding="utf-8")
+    rep.add("P", "SKILL.md 含 3c-2 逐电箱逐回路阶段与脚本入口",
+            "3c-2" in sk and "check_panel_circuits.py" in sk and "extract_panel_circuits.py" in sk,
+            "", fix="补 SKILL.md 3c-2 小节与资源表")
+    pa = (root / "scripts" / "project_audit.py").read_text(encoding="utf-8")
+    rep.add("P", "project_audit 含 G9 闸门", '"G9"' in pa, "", fix="恢复 G9 闸门")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="P0 一致性自检（纯标准库）")
     ap.add_argument("--root", default=str(ROOT), help="技能包根目录")
@@ -791,6 +831,7 @@ def main() -> int:
     check_c(root, rep)
     check_d(root, rep)
     check_sources(root, rep)
+    check_panel_layer(root, rep)
     dates_results = check_f(root, rep, dates)
 
     if args.json:

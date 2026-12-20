@@ -36,6 +36,7 @@ REQUIRED_FILES = [
     "references/规范体系对照表.md",
     "references/审查防漏与流程优化.md", "references/图元级核查接口说明.md",
     "references/本地规范库接入.md",
+    "references/配电系统图逐电箱逐回路核查.md", "assets/配电系统图-电箱回路清单-模板.csv",
     "docs/架构重构任务书-最终版-20261220.md", "docs/架构改造实施方案.md",
     "assets/审查执行台账-模板.csv", "assets/适用检查项清单-模板.csv",
     "references/data/规范主库.csv", "references/data/强条条文库.csv",
@@ -55,7 +56,8 @@ REQUIRED_FILES = [
     "scripts/check_spec_coverage.py", "scripts/build_scope.py", "scripts/benchmark_eval.py",
     "scripts/search_local_spec.py", "scripts/build_review_checklist.py", "scripts/baseline_probe.py",
     "scripts/build_funnel.py", "scripts/build_coverage_summary.py",
-    "scripts/build_checklist_sheets.py",
+    "scripts/build_checklist_sheets.py", "scripts/extract_panel_circuits.py",
+    "scripts/check_panel_circuits.py",
     "config/本地规范库路径.example.json", "examples/示例-反向检索回链.md",
     "examples/示例-审查意见单.md", "examples/示例-依据明细.md", "examples/README.md",
 ]
@@ -233,7 +235,8 @@ def smoke() -> dict[str, bool | None]:
 
         # 3) 子进程实跑两个自检脚本（AST 语法解析无法发现运行时崩溃，如旧版 newline 参数）
         for nm, script in [("consistency实跑", "consistency_check.py"),
-                           ("project_audit实跑", "project_audit.py")]:
+                           ("project_audit实跑", "project_audit.py"),
+                           ("逐回路校核自测", "check_panel_circuits.py")]:
             arg = "--self-test"  # 两个脚本均支持负例自测，比静态解析更严
             r3 = subprocess.run(
                 [sys.executable, str(SCRIPTS / script), arg],
