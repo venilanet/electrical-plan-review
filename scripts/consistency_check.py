@@ -755,7 +755,8 @@ def check_panel_layer(root: Path, rep: Report) -> None:
     """1.0.29：逐电箱逐回路核查层（文档/模板/脚本/字段一致）。"""
     files = ["references/配电系统图逐电箱逐回路核查.md",
              "assets/配电系统图-电箱回路清单-模板.csv",
-             "scripts/extract_panel_circuits.py", "scripts/check_panel_circuits.py"]
+             "scripts/extract_panel_circuits.py", "scripts/check_panel_circuits.py",
+             "scripts/extract_panel_registry.py", "scripts/check_panel_registry.py"]
     miss = [f for f in files if not (root / f).is_file()]
     rep.add("P", "逐电箱逐回路核查层文件齐全", not miss, f"缺 {miss}", fix="恢复 4 个新增文件")
 
@@ -788,6 +789,14 @@ def check_panel_layer(root: Path, rep: Report) -> None:
             "", fix="补 SKILL.md 3c-2 小节与资源表")
     pa = (root / "scripts" / "project_audit.py").read_text(encoding="utf-8")
     rep.add("P", "project_audit 含 G9 闸门", '"G9"' in pa, "", fix="恢复 G9 闸门")
+    rep.add("P", "project_audit 含 G10 电箱三源对照闸门", '"G10"' in pa, "", fix="恢复 G10 闸门")
+    d2 = doc.read_text(encoding="utf-8") if doc.is_file() else ""
+    rep.add("P", "逐回路文档含电箱名称三源对照口径", "电箱名称三源对照" in d2 and "G10" in d2 and "漏箱" in d2,
+            "", fix="补第七节 电箱名称三源对照")
+    sk2 = (root / "SKILL.md").read_text(encoding="utf-8")
+    rep.add("P", "SKILL.md 含电箱三源对照与 G10 入口",
+            "check_panel_registry.py" in sk2 and "G10" in sk2 and "电箱名称三源对照" in sk2,
+            "", fix="补 SKILL.md 3c-2 第6步与资源表")
 
 
 def main() -> int:

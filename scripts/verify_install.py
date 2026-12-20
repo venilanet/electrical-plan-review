@@ -57,7 +57,8 @@ REQUIRED_FILES = [
     "scripts/search_local_spec.py", "scripts/build_review_checklist.py", "scripts/baseline_probe.py",
     "scripts/build_funnel.py", "scripts/build_coverage_summary.py",
     "scripts/build_checklist_sheets.py", "scripts/extract_panel_circuits.py",
-    "scripts/check_panel_circuits.py",
+    "scripts/check_panel_circuits.py", "scripts/extract_panel_registry.py",
+    "scripts/check_panel_registry.py",
     "config/本地规范库路径.example.json", "examples/示例-反向检索回链.md",
     "examples/示例-审查意见单.md", "examples/示例-依据明细.md", "examples/README.md",
 ]
@@ -236,7 +237,8 @@ def smoke() -> dict[str, bool | None]:
         # 3) 子进程实跑两个自检脚本（AST 语法解析无法发现运行时崩溃，如旧版 newline 参数）
         for nm, script in [("consistency实跑", "consistency_check.py"),
                            ("project_audit实跑", "project_audit.py"),
-                           ("逐回路校核自测", "check_panel_circuits.py")]:
+                           ("逐回路校核自测", "check_panel_circuits.py"),
+                           ("电箱对照校核自测", "check_panel_registry.py")]:
             arg = "--self-test"  # 两个脚本均支持负例自测，比静态解析更严
             r3 = subprocess.run(
                 [sys.executable, str(SCRIPTS / script), arg],

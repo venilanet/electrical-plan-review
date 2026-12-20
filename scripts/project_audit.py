@@ -155,6 +155,44 @@ def check_panel_gate(project: Path, rep: Report) -> None:
                         f"未核实行 {len(pending)}：{pending[:6]}",
                         "候选行逐行对照渲染图/放大图确认后改 需核实=否；未消项不得当已核结论")
 
+    # G10：电箱名称三源对照（系统图↔平面图↔竖向干线；仅当存在 电箱名称来源清单.csv 时触发）
+    reg_src = project / "电箱名称来源清单.csv"
+    if reg_src.is_file():
+        rsum = project / "电箱名称对照汇总.json"
+        rtab = project / "电箱名称对照表.csv"
+        if not rsum.is_file() or not rtab.is_file():
+            rep.add("G10", "存在电箱名称来源清单须有对照结果", False,
+                    f"缺 {'/'.join(x.name for x in (rsum, rtab) if not x.is_file())}",
+                    "跑 python scripts/check_panel_registry.py --in 电箱名称来源清单.csv")
+        else:
+            try:
+                rj = json.loads(rsum.read_text(encoding="utf-8"))
+            except Exception as e:  # noqa: BLE001
+                rj = {}
+                rep.add("G10", "电箱名称对照汇总.json 可解析", False, str(e), "重跑 check_panel_registry.py")
+            trows, tcols = read_csv(rtab)
+            need = ["归一化键", "系统图名称", "平面图名称", "干线图名称", "判定", "对照结论", "需核实"]
+            missc = [c for c in need if c not in tcols]
+            rep.add("G10", "电箱名称对照表必需列齐全", not missc, f"缺列 {missc}", "重跑 check_panel_registry.py")
+            if not missc:
+                dist = Counter((r.get("判定", "") or "").strip() for r in trows)
+                bad_state = sorted({x for x in dist if x not in VALID_STATUS})
+                same = (rj.get("电箱组数") == len(trows)
+                        and isinstance(rj.get("判定分布"), dict)
+                        and all(int(rj["判定分布"].get(k, 0)) == dist.get(k, 0) for k in VALID_STATUS))
+                rep.add("G10", "对照组数与判定分布同源对账", same and not bad_state,
+                        f"对照表 {len(trows)} 组 / 汇总 {rj.get('电箱组数')}；分布 {dict(dist)} / 汇总 {rj.get('判定分布')}；非法状态 {bad_state}",
+                        "重跑 check_panel_registry.py；不得手改统计")
+                no_why = [r.get("归一化键", "") for r in trows
+                          if (r.get("判定", "") or "").strip() in ("FAIL", "BLOCKED", "UNREADABLE")
+                          and not (r.get("对照结论", "") or "").strip()]
+                rep.add("G10", "名称冲突/疑似漏箱须有对照结论", not no_why,
+                        f"缺结论 {len(no_why)}：{no_why[:6]}", "重跑对照脚本生成结论")
+                pend = [r.get("归一化键", "") for r in trows
+                        if (r.get("需核实", "") or "").strip().startswith("是")]
+                rep.add("G10", "电箱来源候选须逐条核实（需核实 已消项）", not pend,
+                        f"未核实组 {len(pend)}：{pend[:6]}",
+                        "平面图候选（含设备/风口/风管编号）须人工逐条核，核实后改 需核实=否")
 
 
 def audit(project: Path, full: bool = False) -> Report:
@@ -735,6 +773,42 @@ def self_test() -> int:
         g9e = [x for x in r15.errors if x["gate"] == "G9" and "需核实" in x["name"]]
         ok = bool(g9e)
         print(f"[{'PASS' if ok else 'FAIL'}] 负例·候选未消项被拦：{len(g9e)} 错误")
+        if not ok:
+            failures += 1
+        # G10：电箱名称三源对照闸门（正例 / 缺对照结果 / 未消项）
+        reg_h = "来源,电箱名称原文,归一化键,图号,图框,出现次数,坐标,需核实\n"
+        tab_h = "归一化键,系统图名称,平面图名称,干线图名称,系统图图号/图框,平面图图号/图框,干线图图号/图框,判定,对照结论,需核实\n"
+        tab_r = "DP1,DP1,DP1,,DQ-X-01（框14）,DQ-01（框5）,,PASS,PASS 一致,否\n"
+        rsum = {"电箱组数": 1, "判定分布": {"PASS": 1, "FAIL": 0, "BLOCKED": 0,
+                                          "UNREADABLE": 0, "N/A": 0, "NOT_RUN": 0}}
+        p16 = t / "g10_pos"; mk(p16, header + good_row, scope)
+        (p16 / "电箱名称来源清单.csv").write_text(reg_h + "系统图,DP1,DP1,DQ-X-01,14,1,,否\n", encoding="utf-8")
+        (p16 / "电箱名称对照表.csv").write_text(tab_h + tab_r, encoding="utf-8")
+        (p16 / "电箱名称对照汇总.json").write_text(json.dumps(rsum, ensure_ascii=False), encoding="utf-8")
+        r16 = audit(p16)
+        g10e = [x for x in r16.errors if x["gate"] == "G10"]
+        ok = not g10e
+        print(f"[{'PASS' if ok else 'FAIL'}] 正例·电箱名称对照过G10：{len(g10e)} 错误")
+        if not ok:
+            for x in g10e:
+                print("   ", x["gate"], x["name"], x["detail"])
+            failures += 1
+        p17 = t / "g10_neg_noresult"; mk(p17, header + good_row, scope)
+        (p17 / "电箱名称来源清单.csv").write_text(reg_h + "系统图,DP1,DP1,DQ-X-01,14,1,,否\n", encoding="utf-8")
+        r17 = audit(p17)
+        g10e = [x for x in r17.errors if x["gate"] == "G10"]
+        ok = bool(g10e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·电箱对照无结果被拦：{len(g10e)} 错误")
+        if not ok:
+            failures += 1
+        p18 = t / "g10_neg_pending"; mk(p18, header + good_row, scope)
+        (p18 / "电箱名称来源清单.csv").write_text(reg_h + "系统图,DP1,DP1,DQ-X-01,14,1,,是\n", encoding="utf-8")
+        (p18 / "电箱名称对照表.csv").write_text(tab_h + tab_r.replace(",否", ",是"), encoding="utf-8")
+        (p18 / "电箱名称对照汇总.json").write_text(json.dumps(rsum, ensure_ascii=False), encoding="utf-8")
+        r18 = audit(p18)
+        g10e = [x for x in r18.errors if x["gate"] == "G10" and "需核实" in x["name"]]
+        ok = bool(g10e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·电箱来源候选未消项被拦：{len(g10e)} 错误")
         if not ok:
             failures += 1
     print(f"自测结果：{'全部通过' if failures == 0 else str(failures) + ' 项失败'}")
