@@ -221,6 +221,17 @@ def smoke() -> dict[str, bool]:
             out["转曲诊断"] = False
             out["分区渲染"] = False
             print("  跳过转曲测试：未安装 PyMuPDF")
+
+        # 3) 子进程实跑两个自检脚本（AST 语法解析无法发现运行时崩溃，如旧版 newline 参数）
+        for nm, script in [("consistency实跑", "consistency_check.py"),
+                           ("project_audit实跑", "project_audit.py")]:
+            arg = "--self-test"  # 两个脚本均支持负例自测，比静态解析更严
+            r3 = subprocess.run(
+                [sys.executable, str(SCRIPTS / script), arg],
+                capture_output=True, text=True, encoding="utf-8", errors="replace")
+            out[nm] = r3.returncode == 0
+            if not out[nm]:
+                print(f"  {script} 实跑失败：", (r3.stderr or r3.stdout).strip()[:400])
     return out
 
 

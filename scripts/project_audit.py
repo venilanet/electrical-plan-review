@@ -159,26 +159,47 @@ def audit(project: Path, full: bool = False) -> Report:
     rep.add("G3", "阻塞/无法识别/不适用均写明原因", not bad_reason,
             f"缺 {len(bad_reason)} 条：{bad_reason[:5]}", "补写原因或理由")
 
-    # G5：覆盖率闸门（真正基于适用检查项清单计算，不再无条件通过）
+    # G5：覆盖率闸门（分子只数清单内 PASS/FAIL；分母剔除已确认 N/A；受限单列）
     scope_file = project / "适用检查项清单.csv"
     counts = Counter((r.get("状态", "") or "").strip() for r in rows)
-    checked = counts.get("PASS", 0) + counts.get("FAIL", 0)
     scoped_total = None
     if scope_file.is_file():
         scope_rows, _ = read_csv(scope_file)
         scoped_ids = {(r.get("检查项ID", "") or "").strip() for r in scope_rows if (r.get("检查项ID", "") or "").strip()}
-        scoped_total = len(scoped_ids)
         ledger_ids = set(ids)
         not_covered = sorted(scoped_ids - ledger_ids)
+        # 分母剔除已确认 N/A 的适用项
+        na_ids = {r.get("检查项ID", "").strip() for r in rows
+                  if r.get("状态", "").strip() == "N/A" and (r.get("不适用理由", "") or "").strip()}
+        denominator = len(scoped_ids - na_ids)
+        # 分子只数清单内 PASS+FAIL，不含清单外项
+        in_scope_checked = [r for r in rows
+                            if r.get("检查项ID", "").strip() in scoped_ids
+                            and r.get("状态", "").strip() in EVIDENCE_REQUIRED]
+        checked = len(in_scope_checked)
         scope_not_run = sorted(r.get("检查项ID", "") for r in rows
                                if r.get("状态", "").strip() == "NOT_RUN" and r.get("检查项ID") in scoped_ids)
-        coverage = round(checked / scoped_total * 100, 1) if scoped_total else 0.0
+        # 受限率：BLOCKED/UNREADABLE 单列，不混入"已检查"
+        limited_ids = [r.get("检查项ID", "") for r in rows
+                       if r.get("状态", "").strip() in ("BLOCKED", "UNREADABLE")
+                       and r.get("检查项ID", "").strip() in scoped_ids]
+        limited_rate = round(len(limited_ids) / denominator * 100, 1) if denominator else 0.0
+        coverage = round(checked / denominator * 100, 1) if denominator else 0.0
         rep.add("G5", "适用检查项均有台账记录", not not_covered,
-                f"适用 {scoped_total} / 已建台账 {len(ledger_ids)} / 缺记录 {len(not_covered)}：{not_covered[:8]}",
+                f"适用 {len(scoped_ids)} / 已建台账 {len(ledger_ids)} / 缺记录 {len(not_covered)}：{not_covered[:8]}",
                 "为缺失的适用检查项补台账；确不适用须在清单标 N/A 并写理由")
         rep.add("G5", "适用项无 NOT_RUN（完整审查闸门）", not scope_not_run,
                 f"适用未执行 {len(scope_not_run)}：{scope_not_run[:8]}；覆盖率 {coverage}%",
                 "执行或标 BLOCKED/N/A；存在适用 NOT_RUN 不得标完整审查完成")
+        # 受限率闸门：强条项 BLOCKED 或受限率超阈值 -> 范围受限，不许报完整审查
+        strong_blocked = [r.get("检查项ID") for r in rows
+                          if r.get("状态", "").strip() in ("BLOCKED", "UNREADABLE")
+                          and r.get("检查项ID", "").strip() in scoped_ids
+                          and "强条" in (r.get("来源", "") or "")]
+        over_limit = limited_rate > 20.0
+        rep.add("G5", "范围受限未超阈值（强条项不阻塞）", not strong_blocked and not over_limit,
+                f"强条项阻塞 {len(strong_blocked)}：{strong_blocked[:5]}；受限率 {limited_rate}%（阈值20%）",
+                "强条项 BLOCKED/UNREADABLE 或受限率>20% 时，结论须标「范围受限」，不得报完整审查")
     else:
         # 无适用清单时，至少检查全局 NOT_RUN 并明确降级警告（不算完整审查证明）
         nr = counts.get("NOT_RUN", 0)
@@ -193,13 +214,16 @@ def audit(project: Path, full: bool = False) -> Report:
             txt = opinion.read_text(encoding="utf-8")
             secs = parse_opinions(txt)
             sec12_ops = secs["一"] + secs["二"]
-            fail_rows = [r for r in rows
-                         if r.get("状态") == "FAIL" and (r.get("关联意见编号", "") or "").strip()]
-            # 建立 意见编号 -> [FAIL台账项] 映射
+            # 所有 FAIL（含无关联编号的），不预先排除——孤立 FAIL 必须被检出
+            all_fail = [r for r in rows if r.get("状态") == "FAIL"]
+            opinion_keys = {f"{sec}-{op['seq']}" for sec in ("一", "二") for op in secs[sec]}
+            opinion_keys |= {str(op["seq"]) for sec in ("一", "二") for op in secs[sec]}
+            # 建立 意见编号 -> [FAIL台账项] 映射（支持多来源合并到同一意见编号）
             by_op: dict[str, list[dict]] = {}
-            for r in fail_rows:
+            for r in all_fail:
                 op = (r.get("关联意见编号", "") or "").strip()
-                by_op.setdefault(op, []).append(r)
+                if op:
+                    by_op.setdefault(op, []).append(r)
             # 每条一/二段意见必须有对应FAIL，且该FAIL有证据与规范依据
             unlinked = []
             bad_link = []
@@ -207,7 +231,6 @@ def audit(project: Path, full: bool = False) -> Report:
                 if sec not in ("一", "二"):
                     continue
                 for op in ops:
-                    # 意见编号格式：段-序号，如 一-1
                     key_candidates = [f"{sec}-{op['seq']}", str(op["seq"])]
                     linked = [r for k in key_candidates for r in by_op.get(k, [])]
                     if not linked:
@@ -223,13 +246,14 @@ def audit(project: Path, full: bool = False) -> Report:
             rep.add("G6", "关联FAIL均有证据与规范依据", not bad_link,
                     f"关联不完整 {len(bad_link)}：{bad_link[:8]}",
                     "补证据四项与规范依据，否则不得进一/二段")
-            # 反向：FAIL 台账项是否都进了意见单
-            used_ops = {r.get("关联意见编号", "").strip() for r in fail_rows}
-            orphan_fail = [r.get("检查项ID") for r in fail_rows
-                           if r.get("关联意见编号", "").strip() not in used_ops]
-            rep.add("G6", "FAIL台账均有意见编号（无孤立FAIL）", len(used_ops) >= len(fail_rows),
-                    f"FAIL {len(fail_rows)} 条 / 不同意见编号 {len(used_ops)} 个",
-                    "FAIL 必须进意见单；不进须改归类并说明理由")
+            # 反向：所有 FAIL 必须有非空关联编号，且该编号在意见单中存在（多来源合并同一编号合法）
+            no_ref = [r.get("检查项ID") for r in all_fail if not (r.get("关联意见编号", "") or "").strip()]
+            bad_ref = [r.get("检查项ID") for r in all_fail
+                       if (r.get("关联意见编号", "") or "").strip()
+                       and (r.get("关联意见编号", "").strip() not in opinion_keys)]
+            rep.add("G6", "所有FAIL均有意见编号且指向真实意见", not no_ref and not bad_ref,
+                    f"FAIL {len(all_fail)} 条 / 无编号 {len(no_ref)}：{no_ref[:5]} / 编号不存在 {len(bad_ref)}：{bad_ref[:5]}",
+                    "FAIL 必须进意见单；无编号或编号对不上须改归类并说明理由（多来源合并同编号合法）")
         else:
             rep.add("G6", "审查意见单存在（完整模式）", False, "未找到 审查意见单.md", "补意见单或改用台账模式")
     else:
@@ -261,6 +285,16 @@ def audit(project: Path, full: bool = False) -> Report:
             rep.add("G7", "依据明细逐条归类表完整", bool(classified) and not empty_rows,
                     f"归类 {len(classified)} 条 / 缺依据或证据 {len(empty_rows)}：{empty_rows[:6]}",
                     "每条意见补依据条文与证据位置，不得只写关键词")
+            # 按意见编号逐条对账：一/二段意见必须能在归类表找到对应编号
+            opinion = project / "审查意见单.md"
+            if opinion.is_file():
+                secs = parse_opinions(opinion.read_text(encoding="utf-8"))
+                sec12_ids = {f"{sec}-{op['seq']}" for sec in ("一", "二") for op in secs[sec]}
+                class_ids = {x["序号"].strip() for x in classified}
+                missing_in_detail = sorted(sec12_ids - class_ids)
+                rep.add("G7", "一/二段意见逐条进依据明细", not missing_in_detail,
+                        f"一/二段 {len(sec12_ids)} 条 / 归类表缺 {len(missing_in_detail)}：{missing_in_detail[:8]}",
+                        "每条一/二段意见的编号须在依据明细逐条归类表中出现")
             rep.add("G7", "依据明细含规范子集与覆盖矩阵",
                     ("加载" in d or "L0" in d) and ("覆盖" in d or "未覆盖" in d),
                     "已有规范加载与覆盖表述", "补项目类型判定/规范子集加载/逐项覆盖矩阵")
@@ -310,17 +344,44 @@ def audit(project: Path, full: bool = False) -> Report:
                 out.add((code, art))
             return out
 
-        banned_hits, pending_hits = [], []
+        # 白名单：主库所有规范号 + 条文库可引条文（T1/T2 或已核原书）
+        main_codes = set()
+        if main.is_file():
+            main_rows, _ = read_csv(main)
+            for r in main_rows:
+                c = norm_code(r.get("标准号", ""))
+                if c:
+                    main_codes.add(c)
+        # 已核原书（G号库里明确标已核实原文/公告的条文，即使增补表未覆盖也可引）
+        verified_pairs = set()
+        for r in lib_rows:
+            if r.get("条文核实状态", "").strip() in ("已核实原文", "已核实官方公告"):
+                verified_pairs.add((norm_code(r.get("规范号", "")), (r.get("条文号", "") or "").strip()))
+
+        banned_hits, pending_hits, no_art, unknown_code, no_ref = [], [], [], [], []
         for i, r in enumerate(rows):
             if r.get("状态", "").strip() not in EVIDENCE_REQUIRED:
                 continue  # 只校验确定性结论
             basis = (r.get("规范依据", "") or "").strip()
             if not basis:
+                no_ref.append((i + 2, r.get("检查项ID")))
                 continue
-            for pair in parse_basis(basis):
+            pairs = parse_basis(basis)
+            if not pairs:
+                no_ref.append((i + 2, r.get("检查项ID")))
+                continue
+            for pair in pairs:
+                code, art = pair
                 if pair in banned:
                     banned_hits.append((i + 2, r.get("检查项ID"), pair))
-                elif pair in pending and pair not in citable:
+                    continue
+                if not art:
+                    no_art.append((i + 2, r.get("检查项ID"), code))
+                    continue
+                if code not in main_codes:
+                    unknown_code.append((i + 2, r.get("检查项ID"), code))
+                    continue
+                if pair in pending and pair not in citable and pair not in verified_pairs:
                     pending_hits.append((i + 2, r.get("检查项ID"), pair))
         rep.add("G8", "确定性结论未引用T5/T6禁用条文", not banned_hits,
                 f"命中 {len(banned_hits)}：{banned_hits[:5]}",
@@ -328,6 +389,12 @@ def audit(project: Path, full: bool = False) -> Report:
         rep.add("G8", "确定性结论依据均具引用资格", not pending_hits,
                 f"待核原书却出确定性意见 {len(pending_hits)}：{pending_hits[:5]}",
                 "待核原书/条文号待核不得作确定性依据；用 T2 原文或核原书后引用")
+        rep.add("G8", "依据须解析出规范号+条文号（白名单）", not no_art and not no_ref,
+                f"无条文号 {len(no_art)}：{no_art[:5]} / 无依据 {len(no_ref)}：{no_ref[:5]}",
+                "确定性意见依据必须写全「规范号+条文号」，只写规范号或空依据不得进一/二段")
+        rep.add("G8", "依据规范号须在主库（编造条号拦截）", not unknown_code,
+                f"库外规范号 {len(unknown_code)}：{unknown_code[:5]}",
+                "编造/库外规范号不得作依据；先核该规范是否存在并入库")
     else:
         rep.add("G8", "条文库存在以校验引用资格", False, f"未找到 {lib}", "恢复 强条条文库.csv")
 
@@ -427,6 +494,39 @@ def self_test() -> int:
         g6 = [x for x in r4.errors if x["gate"] == "G6"]
         ok = bool(g6)  # 正例台账只有1条PASS，意见单2条应被判无FAIL关联
         print(f"[{'PASS' if ok else 'FAIL'}] 负例·意见单逐条校验生效：{len(g6)} 错误")
+        if not ok:
+            failures += 1
+        # 负例4：编造条号 GB 99999-2099 1.1.1 必须报错（白名单）
+        p5 = t / "neg4"
+        mk(p5, header + "B001,强条,供配电,GB 99999-2099 1.1.1,DS-01,3,右下,虚构,FAIL,不符合,,,是,一-1\n", scope)
+        r5 = audit(p5)
+        g8_unknown = [x for x in r5.errors if x["gate"] == "G8" and "主库" in x["name"]]
+        ok = bool(g8_unknown)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·编造条号被拦：{len(g8_unknown)} 错误")
+        if not ok:
+            failures += 1
+        # 负例5：依据只写规范号无条文号必须报错
+        p6 = t / "neg5"
+        mk(p6, header + "B002,强条,供配电,GB 55024-2022,DS-01,3,右下,虚构,FAIL,不符合,,,是,一-1\n", scope)
+        r6 = audit(p6)
+        g8_noart = [x for x in r6.errors if x["gate"] == "G8" and "规范号+条文号" in x["name"]]
+        ok = bool(g8_noart)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·无条文号被拦：{len(g8_noart)} 错误")
+        if not ok:
+            failures += 1
+        # 正例2：多来源合并同意见编号必须通过（G6不再误报）
+        p7 = t / "pos2"
+        opinion2 = ("| 序号 | 审查意见 | 回复意见 | 修改落实情况 |\n| --- | --- | --- | --- |\n"
+                    "| 一 | 违反建设工程强制性条文 | | |\n"
+                    "| 1 | 图号：DS-01 容量不足 | | |\n")
+        multi = (header
+                 + "C001,正推120,供配电,GB 55024-2022 4.1.3,DS-01,3,右下,容量不足,FAIL,不符合,,,是,一-1\n"
+                 + "C002,校审提纲,供配电,GB 55024-2022 4.1.3,DS-01,3,右下,同问题,FAIL,不符合,,,是,一-1\n")
+        mk(p7, multi, "检查项ID,来源,适用条件\nC001,正推120,供配电\nC002,校审提纲,供配电\n", opinion2)
+        r7 = audit(p7, full=True)
+        g6_orphan = [x for x in r7.errors if x["gate"] == "G6" and "编号不存在" in x["name"]]
+        ok = not g6_orphan
+        print(f"[{'PASS' if ok else 'FAIL'}] 正例·多来源合并同编号通过：{len(g6_orphan)} 错误")
         if not ok:
             failures += 1
     print(f"自测结果：{'全部通过' if failures == 0 else str(failures) + ' 项失败'}")

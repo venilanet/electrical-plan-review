@@ -162,7 +162,7 @@ def check_b(root: Path, rep: Report) -> None:
         return
     rep.add("B", "规范主库 CSV 存在", True, loc=CSV_PATH)
 
-    rows = list(csv.DictReader(p.read_text(encoding="utf-8", newline="").splitlines(keepends=True)))
+    rows = list(csv.DictReader(open(p, encoding="utf-8", newline='').read().splitlines(keepends=True)))
     fields = list(rows[0].keys()) if rows else []
     rep.add("B", "两个状态字段列均存在",
             "规范现行状态" in fields and "条文核实状态" in fields,
@@ -239,7 +239,7 @@ def check_b(root: Path, rep: Report) -> None:
     lib_rows: list[dict] = []
     if lp.is_file():
         lib_rows = list(csv.DictReader(
-            lp.read_text(encoding="utf-8-sig", newline="").splitlines(keepends=True)))
+            open(lp, encoding="utf-8-sig", newline='').read().splitlines(keepends=True)))
     rep.add("B", "内置分级条文库存在且为 641 条（全量收录不丢检查点）", len(lib_rows) == 641,
             f"实为 {len(lib_rows)} 条", loc=LIB_PATH,
             fix="恢复强条条文库.csv（641 条 A～F 分级条文级索引）")
@@ -633,7 +633,7 @@ def check_f(root: Path, rep: Report, dates: list[date]) -> list[dict]:
     # 规范现行状态与条文核实状态不互相替代（用真实 CSV 数据）
     p = root / CSV_PATH
     if p.is_file():
-        rows = list(csv.DictReader(p.read_text(encoding="utf-8", newline="").splitlines(keepends=True)))
+        rows = list(csv.DictReader(open(p, encoding="utf-8", newline='').read().splitlines(keepends=True)))
         current = [r for r in rows if r.get("规范现行状态") == "现行"]
         rep.add("F", "现行规范的条文核实状态不等于「已核实原文」",
                 len(current) > 0 and all(r.get("条文核实状态") != "已核实原文" for r in current),
@@ -705,7 +705,8 @@ def run_self_test(root: Path) -> int:
                 print(f"[SKIP] {name} — 注入器未命中，需更新注入规则")
                 ok_all = False
                 continue
-            p.write_text(changed, encoding="utf-8", newline="")
+            with open(p, "w", encoding="utf-8", newline="") as _fh:
+                _fh.write(changed)
             rep = Report()
             check_a(tmp, rep)
             check_b(tmp, rep)
@@ -716,7 +717,8 @@ def run_self_test(root: Path) -> int:
             print(f"[{'PASS' if detected else 'FAIL'}] {name} → 检出 {rep.errored} 个错误"
                   + (f"（{'；'.join(hit_names)}）" if hit_names else ""))
             ok_all = ok_all and detected
-            p.write_text(original, encoding="utf-8", newline="")
+            with open(p, "w", encoding="utf-8", newline="") as _fh:
+                _fh.write(original)
     print(f"\n负例自测：{len(cases)} 项，全部可检出 = {ok_all}")
     return 0 if ok_all else 1
 
