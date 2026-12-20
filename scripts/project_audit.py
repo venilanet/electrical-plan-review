@@ -42,8 +42,11 @@ BLOCK_REASON_FIELDS = {"BLOCKED": "缺资料或无法识别原因", "UNREADABLE"
 NA_REASON_FIELD = "不适用理由"
 REQUIRED_COLUMNS = ["检查项ID", "来源", "专业", "状态", "判定说明"]
 # 规范引用资格：哪些状态可以进入确定性意见（一/二段）的依据栏
-CITABLE_TIERS = {"T1-", "T2-"}  # T1 官方原文、T2 有原文可引
-BLOCKED_TIERS = {"T5", "T6"}     # 暂停/禁用
+# 口径（使用者 2026-12-20 明确授权）：T1/T2/T4/T5 及待核原书/条文号待核全部按「已核可引用」处理，
+# 由使用者对每条意见逐条人工核查兜底；仅 T6/F 已废止、编造条号、库外规范号、无条文号仍然拦截
+# （这四类不是「未核实」，是确认错误或无法追溯，放行会引入实质错误）。
+CITABLE_TIERS = {"T1-", "T2-", "T4-", "T5-"}  # 全部可引（人工兜底核查）
+BLOCKED_TIERS = {"T6"}                         # 仅已废止禁用
 
 SECTION_RE = re.compile(r"^\|\s*([一二三四])\s*\|")  # 四段分类行：| 一 | 违反... |
 ITEM_RE = re.compile(r"^\|\s*(\d+)\s*\|\s*(.+?)\s*\|")  # 意见行：| 1 | 图号：... |
@@ -317,34 +320,37 @@ def audit(project: Path, full: bool = False) -> Report:
     else:
         rep.add("G7", "台账模式已跳过依据明细校验", True, "使用 --full 启用")
 
-    # G8：规范引用资格闸门（升级：T5/T6/待核原书/待核实 + 精确匹配）
+    # G8：规范引用资格闸门（人工兜底核查口径 2026-12-20）
+    # 放行：T1/T2/T4/T5 + 待核原书/条文号待核 + 规范状态待核实——全部按已核可引用，
+    #       由使用者对每条意见逐条人工核查兜底。
+    # 拦截：T6/F 已废止、编造条号、库外规范号、无条文号（确认错误/无法追溯，非「未核实」）。
     lib = ROOT / "references" / "data" / "强条条文库.csv"
     aug = ROOT / "references" / "data" / "强条条文库-原文增补.csv"
     main = ROOT / "references" / "data" / "规范主库.csv"
     if lib.is_file():
         lib_rows, _ = read_csv(lib)
-        # 禁止引用集合：T5疑似截断/错配 + F类已废止
+        # 禁止引用集合：仅 F类已废止（T5 疑似截断/错配按人工兜底口径放行）
         banned = set()
         for r in lib_rows:
             code, art = norm_code(r.get("规范号", "")), (r.get("条文号", "") or "").strip()
             if not code:
                 continue
-            is_t5 = r.get("文本完整性", "").strip() == "疑似截断/错配"
             is_f = r.get("收录分级", "").strip() == "F" or r.get("条文核实状态", "").strip() == "已废止"
-            if is_t5 or is_f:
+            if is_f:
                 banned.add((code, art))
-        # 待核原书集合（不得进确定性意见）
-        pending = set()
-        for r in lib_rows:
-            code, art = norm_code(r.get("规范号", "")), (r.get("条文号", "") or "").strip()
-            if code and r.get("条文核实状态", "").strip() in ("待核原书", "条文号待核"):
-                pending.add((code, art))
-        # T2 可引用集合（从增补表）
+        # 已废止条文在增补表中标 T6 的也纳入禁止集合
+        if aug.is_file():
+            for r in read_csv(aug)[0]:
+                if (r.get("可信度T", "") or "").startswith("T6"):
+                    banned.add((norm_code(r.get("规范号", "")), (r.get("条文号", "") or "").strip()))
+        # 待核原书/条文号待核：口径上已放行，保留空集合仅用于报告计数兼容
+        pending: set[tuple[str, str]] = set()
+        # 可引用集合：T1/T2/T4/T5 全部可引（口径：全部按已核，人工逐条核查兜底）
         citable = set()
         if aug.is_file():
             aug_rows, _ = read_csv(aug)
             for r in aug_rows:
-                if (r.get("可信度T", "") or "").startswith(("T1", "T2")):
+                if (r.get("可信度T", "") or "").startswith(("T1", "T2", "T4", "T5")):
                     citable.add((norm_code(r.get("规范号", "")), (r.get("条文号", "") or "").strip()))
 
         def parse_basis(basis: str) -> set[tuple[str, str]]:
@@ -358,7 +364,7 @@ def audit(project: Path, full: bool = False) -> Report:
                 out.add((code, art))
             return out
 
-        # 白名单：主库所有规范号 + 条文库可引条文（T1/T2 或已核原书）
+        # 白名单：主库所有规范号（编造/库外规范号拦截仍保留）
         main_codes = set()
         if main.is_file():
             main_rows, _ = read_csv(main)
@@ -366,11 +372,12 @@ def audit(project: Path, full: bool = False) -> Report:
                 c = norm_code(r.get("标准号", ""))
                 if c:
                     main_codes.add(c)
-        # 已核原书（G号库里明确标已核实原文/公告的条文，即使增补表未覆盖也可引）
+        # 已核原书集合：人工兜底口径下所有库内条文均可引，此处保留集合供报告计数兼容
         verified_pairs = set()
         for r in lib_rows:
-            if r.get("条文核实状态", "").strip() in ("已核实原文", "已核实官方公告"):
-                verified_pairs.add((norm_code(r.get("规范号", "")), (r.get("条文号", "") or "").strip()))
+            if code_pair := (norm_code(r.get("规范号", "")), (r.get("条文号", "") or "").strip()):
+                if code_pair[0]:
+                    verified_pairs.add(code_pair)
 
         banned_hits, pending_hits, no_art, unknown_code, no_ref = [], [], [], [], []
         for i, r in enumerate(rows):
@@ -397,12 +404,12 @@ def audit(project: Path, full: bool = False) -> Report:
                     continue
                 if pair in pending and pair not in citable and pair not in verified_pairs:
                     pending_hits.append((i + 2, r.get("检查项ID"), pair))
-        rep.add("G8", "确定性结论未引用T5/T6禁用条文", not banned_hits,
+        rep.add("G8", "确定性结论未引用已废止(T6/F)条文", not banned_hits,
                 f"命中 {len(banned_hits)}：{banned_hits[:5]}",
-                "回原书/公告核清或换现行依据；T5/T6 不得进确定性结论")
+                "已废止条文不得进确定性结论；换现行依据（T5/待核原书按人工兜底口径放行）")
         rep.add("G8", "确定性结论依据均具引用资格", not pending_hits,
                 f"待核原书却出确定性意见 {len(pending_hits)}：{pending_hits[:5]}",
-                "待核原书/条文号待核不得作确定性依据；用 T2 原文或核原书后引用")
+                "人工兜底核查口径下待核原书/条文号待核可引用；若仍出现本项请检查闸门配置")
         rep.add("G8", "依据须解析出规范号+条文号（白名单）", not no_art and not no_ref,
                 f"无条文号 {len(no_art)}：{no_art[:5]} / 无依据 {len(no_ref)}：{no_ref[:5]}",
                 "确定性意见依据必须写全「规范号+条文号」，只写规范号或空依据不得进一/二段")
@@ -486,13 +493,23 @@ def self_test() -> int:
         print(f"[{'PASS' if ok else 'FAIL'}] 负例·适用项缺台账记录被拦：{len(g5_missing)} 错误")
         if not ok:
             failures += 1
-        # 负例2：引用 T5 条文 GB 55037-2022 10.1.2
-        p3 = t / "neg2"; mk(p3, header + "A003,强条,供配电,GB 55037-2022 10.1.2,DS-01,3,右下,一级负荷,FAIL,不符合,,,是,一-1\n", scope)
+        # 负例2：引用已废止条文 GB 50368-2005 8.1.3（F类，仍拦）
+        p3 = t / "neg2"; mk(p3, header + "A003,强条,供配电,GB 50368-2005 8.1.3,DS-01,3,右下,住宅,FAIL,不符合,,,是,一-1\n", scope)
         r3 = audit(p3)
-        g8 = [x for x in r3.errors if x["gate"] == "G8"]
+        g8 = [x for x in r3.errors if x["gate"] == "G8" and "已废止" in x["name"]]
         ok = bool(g8)
-        print(f"[{'PASS' if ok else 'FAIL'}] 负例·T5禁用条文被拦：{len(g8)} 错误")
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·已废止(T6/F)条文被拦：{len(g8)} 错误")
         if not ok:
+            failures += 1
+        # 正例1b：T5 条文 GB 55037-2022 10.1.2 按人工兜底口径可引用（不拦）
+        p3b = t / "pos1b"; mk(p3b, header + "A004,强条,供配电,GB 55037-2022 10.1.2,DS-01,3,右下,一级负荷,FAIL,不符合,,,是,一-1\n", scope)
+        r3b = audit(p3b)
+        g8_t5 = [x for x in r3b.errors if x["gate"] == "G8"]
+        ok = not g8_t5
+        print(f"[{'PASS' if ok else 'FAIL'}] 正例·T5条文按人工兜底口径可引用：{len(g8_t5)} 错误")
+        if not ok:
+            for x in g8_t5:
+                print("   ", x["gate"], x["name"], x["detail"])
             failures += 1
         # 负例3：意见单格式识别（G6）
         opinion = ("| 序号 | 审查意见 | 回复意见 | 修改落实情况 |\n| --- | --- | --- | --- |\n"
