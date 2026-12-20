@@ -37,16 +37,19 @@ def main() -> int:
     blocked = sum(1 for r in rows if (r.get("状态", "") or "").strip() in ("BLOCKED", "UNREADABLE"))
     na_cnt = sum(1 for r in rows if (r.get("状态", "") or "").strip() == "N/A")
     reviewed = sum(1 for r in rows if (r.get("状态", "") or "").strip() in ("PASS", "FAIL"))
-    # 1.0.27 逐条提审五数：强条适用条数单列（来源含"强条"或ID以G/L0开头）
+    # 1.0.28 逐条提审五数：强条项只按「来源含强条」识别（强条条文库/强条索引26项）。
+    # 不得按 ID 前缀 G/L0 猜——管控要点(GKxxx)/广东消防答疑(Gxxx) 也以 G 开头，会被误计（1.0.27 实测 959 虚高）。
     def is_strong(r: dict) -> bool:
         src = (r.get("来源", "") or "")
-        cid = (r.get("检查项ID", "") or "").strip()
-        return "强条" in src or cid.startswith("G") or cid.startswith("L0-")
+        return "强条" in src
+    def _st(r: dict) -> str:
+        return (r.get("状态", "") or "").strip()
     strong_rows = [r for r in rows if is_strong(r)]
-    strong_applicable = sum(1 for r in strong_rows
-                            if (r.get("状态", "") or "").strip() != "N/A")
-    strong_reviewed = sum(1 for r in strong_rows
-                          if (r.get("状态", "") or "").strip() in ("PASS", "FAIL"))
+    strong_applicable = sum(1 for r in strong_rows if _st(r) != "N/A")
+    strong_reviewed = sum(1 for r in strong_rows if _st(r) in ("PASS", "FAIL"))
+    strong_not_run = sum(1 for r in strong_rows if _st(r) == "NOT_RUN")
+    strong_blocked = sum(1 for r in strong_rows if _st(r) in ("BLOCKED", "UNREADABLE"))
+    strong_na = sum(1 for r in strong_rows if _st(r) == "N/A")
 
     applicable_books = excluded_books = applicable_clauses = mapped_items = 0
     if args.funnel and args.funnel.is_dir():
@@ -79,16 +82,17 @@ def main() -> int:
         "N/A数": na_cnt,
         "逐条提审五数": {
             "强条适用条数": strong_applicable,
-            "已审条数(PASS+FAIL)": reviewed,
-            "NOT_RUN": not_run,
-            "BLOCKED": blocked,
-            "N/A": na_cnt,
+            "已审条数(PASS+FAIL)": strong_reviewed,
+            "NOT_RUN": strong_not_run,
+            "BLOCKED": strong_blocked,
+            "N/A": strong_na,
         },
+        "逐条提审五数_口径": "仅统计来源含「强条」的台账行（强条条文库+强条索引26项）；非强条检查项不进五数",
         "范围受限": limited,
         "出单说明": (f"适用规范 {applicable_books} 本（排除 {excluded_books} 本）/ 适用条文 {applicable_clauses} 条 / "
                  f"已映射检查项 {mapped_items} 项 / NOT_RUN {not_run}、BLOCKED {blocked}、N/A {na_cnt}"
-                 + "；逐条提审：强条适用 " + str(strong_applicable) + " 条 / 已审(PASS+FAIL) " + str(reviewed)
-                 + " 条 / NOT_RUN " + str(not_run) + " / BLOCKED " + str(blocked) + " / N/A " + str(na_cnt)
+                 + "；逐条提审：强条适用 " + str(strong_applicable) + " 条 / 已审(PASS+FAIL) " + str(strong_reviewed)
+                 + " 条 / NOT_RUN " + str(strong_not_run) + " / BLOCKED " + str(strong_blocked) + " / N/A " + str(strong_na)
                  + ("；含 NOT_RUN，审查范围受限，不得标「完整审查完成」" if limited else "")),
     }
     if args.json_out:
