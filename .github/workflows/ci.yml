@@ -49,8 +49,17 @@ jobs:
           python scripts/build_scope.py --tags "住宅,消防,人防" --out .ci-scope
           test -s .ci-scope/适用检查项清单.csv
 
-      - name: 5d. Benchmark 基线评测（每版必跑，结果写日志）
-        run: python scripts/benchmark_eval.py
+      - name: 5c2. 未核实引用人工核查清单冒烟（T5 分组）
+        run: |
+          python scripts/build_review_checklist.py examples/示例-审查意见单.md --out .ci-人工核查清单.md --json .ci-清单.json
+          test -s .ci-人工核查清单.md
+          python scripts/build_opinion_xlsx.py examples/示例-审查意见单.md .ci-意见单.xlsx --force --checklist-json .ci-清单.json
+
+      - name: 5d. Benchmark 评测（零基线 + 确定性非零基线，每版必跑）
+        run: |
+          python scripts/benchmark_eval.py
+          python scripts/baseline_probe.py
+          python scripts/benchmark_eval.py --result benchmark/case-01-住宅/审查结果-确定性基线.csv
 
       - name: 6. 规范体系对照表可重建
         run: |

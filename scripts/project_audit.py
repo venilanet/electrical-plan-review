@@ -164,6 +164,13 @@ def audit(project: Path, full: bool = False) -> Report:
             f"缺证据 {len(no_evidence)} 条：{no_evidence[:5]}", "补图号/页码/图面位置/识别内容，否则降为 BLOCKED")
     rep.add("G2", "PASS/FAIL 规范依据必填", not no_basis,
             f"缺依据 {len(no_basis)} 条：{no_basis[:5]}", "确定性结论必须填规范依据（含条文号待核标注）")
+    # G2：所有 FAIL 必须有非空关联意见编号（两种模式都查，杜绝孤立 FAIL 只在 --full 拦截）
+    orphan_fail = [(i + 2, r.get("检查项ID")) for i, r in enumerate(rows)
+                   if r.get("状态", "").strip() == "FAIL"
+                   and not (r.get("关联意见编号", "") or "").strip()]
+    rep.add("G2", "所有FAIL均关联意见编号（台账模式）", not orphan_fail,
+            f"孤立FAIL {len(orphan_fail)} 条：{orphan_fail[:5]}",
+            "每条 FAIL 必须写关联意见编号（如 一-1），无编号的 FAIL 不得存在")
 
     # G3：BLOCKED/UNREADABLE/N/A 必须写原因
     bad_reason = []
@@ -352,6 +359,24 @@ def audit(project: Path, full: bool = False) -> Report:
             for r in aug_rows:
                 if (r.get("可信度T", "") or "").startswith(("T1", "T2", "T4", "T5")):
                     citable.add((norm_code(r.get("规范号", "")), (r.get("条文号", "") or "").strip()))
+        # 条文存在性集合：库内所有 (规范号,条号)——条文存在但未核实→放行+标记；查无此条→拦截
+        known_pairs: set[tuple[str, str]] = set()
+        for r in lib_rows:
+            c, a = norm_code(r.get("规范号", "")), (r.get("条文号", "") or "").strip()
+            if c and a:
+                known_pairs.add((c, a))
+        if aug.is_file():
+            for r in read_csv(aug)[0]:
+                c, a = norm_code(r.get("规范号", "")), (r.get("条文号", "") or "").strip()
+                if c and a:
+                    known_pairs.add((c, a))
+        # E 类（出处未回填）显式拦截：无规范号无法追溯，与文档口径一致
+        e_banned: set[tuple[str, str]] = set()
+        for r in lib_rows:
+            if r.get("收录分级", "").strip() == "E":
+                c, a = norm_code(r.get("规范号", "")), (r.get("条文号", "") or "").strip()
+                if c and a:
+                    e_banned.add((c, a))
 
         def parse_basis(basis: str) -> set[tuple[str, str]]:
             """从依据栏精确解析 (规范号, 条文号) 对。"""
@@ -380,6 +405,7 @@ def audit(project: Path, full: bool = False) -> Report:
                     verified_pairs.add(code_pair)
 
         banned_hits, pending_hits, no_art, unknown_code, no_ref = [], [], [], [], []
+        e_hits, unknown_art = [], []
         for i, r in enumerate(rows):
             if r.get("状态", "").strip() not in EVIDENCE_REQUIRED:
                 continue  # 只校验确定性结论
@@ -396,11 +422,18 @@ def audit(project: Path, full: bool = False) -> Report:
                 if pair in banned:
                     banned_hits.append((i + 2, r.get("检查项ID"), pair))
                     continue
+                if pair in e_banned:
+                    e_hits.append((i + 2, r.get("检查项ID"), pair))
+                    continue
                 if not art:
                     no_art.append((i + 2, r.get("检查项ID"), code))
                     continue
                 if code not in main_codes:
                     unknown_code.append((i + 2, r.get("检查项ID"), code))
+                    continue
+                # 条文级白名单：规范号在主库但条号库内查无此条 → 拦截
+                if pair not in known_pairs:
+                    unknown_art.append((i + 2, r.get("检查项ID"), pair))
                     continue
                 if pair in pending and pair not in citable and pair not in verified_pairs:
                     pending_hits.append((i + 2, r.get("检查项ID"), pair))
@@ -416,6 +449,12 @@ def audit(project: Path, full: bool = False) -> Report:
         rep.add("G8", "依据规范号须在主库（编造条号拦截）", not unknown_code,
                 f"库外规范号 {len(unknown_code)}：{unknown_code[:5]}",
                 "编造/库外规范号不得作依据；先核该规范是否存在并入库")
+        rep.add("G8", "条文号须在库内存在（查无此条拦截）", not unknown_art,
+                f"查无此条 {len(unknown_art)}：{unknown_art[:5]}",
+                "规范号真但条号不存在（如 99.99.99）不得作依据；条文存在未核实可引用并标待人工核")
+        rep.add("G8", "E类出处未回填条文不得入依据栏", not e_hits,
+                f"E类命中 {len(e_hits)}：{e_hits[:5]}",
+                "E类出处未回填、无规范号无法追溯，不得作依据")
     else:
         rep.add("G8", "条文库存在以校验引用资格", False, f"未找到 {lib}", "恢复 强条条文库.csv")
 
@@ -558,6 +597,34 @@ def self_test() -> int:
         g6_orphan = [x for x in r7.errors if x["gate"] == "G6" and "编号不存在" in x["name"]]
         ok = not g6_orphan
         print(f"[{'PASS' if ok else 'FAIL'}] 正例·多来源合并同编号通过：{len(g6_orphan)} 错误")
+        if not ok:
+            failures += 1
+        # 负例6：真规范号+不存在条号 GB 55024-2022 99.99.99 必须被「查无此条」拦截
+        p8 = t / "neg6"
+        mk(p8, header + "B003,强条,供配电,GB 55024-2022 99.99.99,DS-01,3,右下,虚构条号,FAIL,不符合,,,是,一-1\n", scope)
+        r8 = audit(p8)
+        g8_noart = [x for x in r8.errors if x["gate"] == "G8" and "查无此条" in x["name"]]
+        ok = bool(g8_noart)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·查无此条(99.99.99)被拦：{len(g8_noart)} 错误")
+        if not ok:
+            failures += 1
+        # 正例3：条文存在但未核实（T5 GB 55037-2022 10.1.2）按人工兜底口径可引用
+        p9 = t / "pos3"
+        mk(p9, header + "B004,强条,供配电,GB 55037-2022 10.1.2,DS-01,3,右下,一级负荷,FAIL,不符合,,,是,一-1\n", scope)
+        r9 = audit(p9)
+        g8_exist = [x for x in r9.errors if x["gate"] == "G8" and "查无此条" in x["name"]]
+        ok = not g8_exist
+        print(f"[{'PASS' if ok else 'FAIL'}] 正例·存在未核实条文可引用：{len(g8_exist)} 错误")
+        if not ok:
+            failures += 1
+        # 负例7：台账模式 FAIL 无关联意见编号必须被 G2 拦截（不再只在 --full 拦）
+        p10 = t / "neg7"
+        # 注意：无关联编号（末列留空），但 G2 证据四项与依据齐全，只缺关联编号
+        mk(p10, header + "D001,强条,供配电,GB 55024-2022 4.1.3,DS-01,3,右下,容量不足,FAIL,不符合,,,是,\n", scope)
+        r10 = audit(p10)
+        orphan = [x for x in r10.errors if x["gate"] == "G2" and "关联意见编号" in x["name"]]
+        ok = bool(orphan)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·台账模式孤立FAIL被拦：{len(orphan)} 错误")
         if not ok:
             failures += 1
     print(f"自测结果：{'全部通过' if failures == 0 else str(failures) + ' 项失败'}")

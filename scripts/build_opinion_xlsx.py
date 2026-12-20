@@ -46,6 +46,7 @@ def parse_args() -> argparse.Namespace:
     ap.add_argument("--force", action="store_true", help="目标已存在时直接覆盖，不加时间戳")
     ap.add_argument("--no-aigc", action="store_true", help="不写入 AI 辅助生成标识")
     ap.add_argument("--no-strict", action="store_true", help="跳过语义校验（专业标签/90字/段内序号），仅供历史数据出单")
+    ap.add_argument("--checklist-json", help="build_review_checklist.py 产出的 JSON；据此在 xlsx 加人工核查清单 sheet 与出单说明")
     return ap.parse_args()
 
 
@@ -129,12 +130,31 @@ def parse_markdown(text: str) -> tuple[str, list[str], list[list[str]], list[tup
     return sheet_title, header, body, notes
 
 
-def build(src: Path, output: Path, *, aigc: bool, strict: bool = True) -> tuple[list[list[str]], Path]:
+def load_checklist(path: str | None) -> dict | None:
+    if not path:
+        return None
+    p = Path(path).expanduser().resolve()
+    if not p.is_file():
+        raise SystemExit(f"找不到人工核查清单 JSON：{p}")
+    import json
+    data = json.loads(p.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or "待人工核条数" not in data:
+        raise SystemExit(f"人工核查清单 JSON 格式不符：{p}")
+    return data
+
+
+def build(src: Path, output: Path, *, aigc: bool, strict: bool = True,
+          checklist: dict | None = None) -> tuple[list[list[str]], Path]:
     text = src.read_text(encoding="utf-8")
     sheet_title, header, body, notes = parse_markdown(text)
     if strict:
         strict_check(body)
 
+    if checklist is not None:
+        n = checklist.get("待人工核条数", 0)
+        t5 = checklist.get("T5优先核条数", 0)
+        extra = f"含 {n} 条待人工核依据" + (f"（其中 T5 优先核 {t5} 条）" if t5 else "")
+        notes.append(("人工核查", extra + "；见「人工核查清单」sheet，逐条核对官方原书后勾选"))
     if aigc:
         notes.append(("生成方式", "AI 辅助生成（须人工复核）"))
         notes.append(("免责声明", AIGC_NOTE))
@@ -241,6 +261,51 @@ def build(src: Path, output: Path, *, aigc: bool, strict: bool = True) -> tuple[
     ns.page_setup.fitToHeight = 0
     ns.print_area = f"A1:B{max(2, 2 + len(notes))}"
 
+    # 第三张表：人工核查清单（未核实引用逐条核查；T5 单独分组）
+    if checklist is not None:
+        cs = wb.create_sheet("人工核查清单")
+        cs.merge_cells("A1:G1")
+        c0 = cs["A1"]
+        c0.value = (f"人工核查清单 · 一/二段依据 {checklist.get('一/二段依据总数',0)} 条 / "
+                    f"待人工核 {checklist.get('待人工核条数',0)} 条 / T5 优先核 {checklist.get('T5优先核条数',0)} 条")
+        c0.font = FONT_TITLE
+        c0.alignment = Alignment(horizontal="center", vertical="center")
+        cs.row_dimensions[1].height = 30
+        hdrs = ("核查", "意见编号", "规范号", "条号", "证据等级", "标记", "原文摘句")
+        for c, name in enumerate(hdrs, 1):
+            cell = cs.cell(2, c, name)
+            cell.font = FONT_HEAD
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+            cell.border = Border(left=thin, right=thin, top=thin, bottom=thin)
+        r = 3
+        for title, key in [("T5 优先核（文本可能截断/错配）", "T5组"),
+                           ("其他待人工核依据", "待人工核组"),
+                           ("已核实官方公告", "已核组")]:
+            cs.merge_cells(start_row=r, start_column=1, end_row=r, end_column=7)
+            gc = cs.cell(r, 1, title)
+            gc.font = FONT_BOLD
+            gc.alignment = Alignment(horizontal="left", vertical="center")
+            r += 1
+            rows = checklist.get(key, [])
+            if not rows:
+                for c, val in enumerate(("—", "—", "—", "—", "—", "—", "无"), 1):
+                    cs.cell(r, c, val)
+                r += 1
+            for x in rows:
+                vals = ("□" if x.get("待人工核") else "☑", x.get("意见编号", ""),
+                        x.get("规范号", ""), x.get("条文号", "") or "—",
+                        x.get("证据等级", ""), x.get("标记", ""), x.get("原文摘句", "") or "—")
+                for c, val in enumerate(vals, 1):
+                    cell = cs.cell(r, c, val)
+                    cell.font = FONT_BODY
+                    cell.alignment = Alignment(horizontal="left", vertical="top", wrap_text=True)
+                    cell.border = Border(left=thin, right=thin, top=thin, bottom=thin)
+                r += 1
+        for col, w in {"A": 6, "B": 10, "C": 18, "D": 10, "E": 10, "F": 34, "G": 70}.items():
+            cs.column_dimensions[col].width = w
+        cs.freeze_panes = "A3"
+        cs.sheet_view.showGridLines = False
+
     output.parent.mkdir(parents=True, exist_ok=True)
     wb.save(str(output))
     return body, output
@@ -293,7 +358,8 @@ def main() -> int:
 
     text = src.read_text(encoding="utf-8")
     _, header, body, _ = parse_markdown(text)
-    build(src, output, aigc=not args.no_aigc, strict=not args.no_strict)
+    checklist = load_checklist(args.checklist_json)
+    build(src, output, aigc=not args.no_aigc, strict=not args.no_strict, checklist=checklist)
     verify(output, header, body)
     print(f"OK -> {output}")
     print(f"  主表：标题行 1 / 表头行 2 / 数据 3-{2 + len(body)}（{len(body)} 行）")

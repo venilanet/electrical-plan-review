@@ -53,7 +53,7 @@ REQUIRED_FILES = [
     "scripts/consistency_check.py", "scripts/project_audit.py",
     "scripts/build_fulltext_augment.py", "scripts/build_spec_matrix.py", "scripts/sync_spec_stats.py",
     "scripts/check_spec_coverage.py", "scripts/build_scope.py", "scripts/benchmark_eval.py",
-    "scripts/search_local_spec.py",
+    "scripts/search_local_spec.py", "scripts/build_review_checklist.py", "scripts/baseline_probe.py",
     "examples/示例-审查意见单.md", "examples/示例-依据明细.md", "examples/README.md",
 ]
 
@@ -176,8 +176,9 @@ def static_checks() -> None:
         check("Python 可选依赖", True, "WARN 缺失（仅增强功能）：" + ", ".join(miss_opt))
 
 
-def smoke() -> dict[str, bool]:
-    out: dict[str, bool] = {}
+def smoke() -> dict[str, bool | None]:
+    """返回 {name: True/False/None}；None = 可选依赖缺失而跳过，不计入 PASS 分母。"""
+    out: dict[str, bool | None] = {}
     with tempfile.TemporaryDirectory(prefix="epr-smoke-") as td:
         tmp = Path(td)
         # 1) 出单链路
@@ -222,9 +223,10 @@ def smoke() -> dict[str, bool]:
             pngs = list(render_out.glob("*.png")) if render_out.exists() else []
             out["分区渲染"] = r2.returncode == 0 and len(pngs) == 1
         except ImportError:
-            out["转曲诊断"] = False
-            out["分区渲染"] = False
-            print("  跳过转曲测试：未安装 PyMuPDF")
+            # 可选依赖缺失：SKIP（不计 FAIL），consistency/project_audit 实跑保持必跑
+            out["转曲诊断"] = None
+            out["分区渲染"] = None
+            print("  跳过转曲测试：未安装 PyMuPDF（可选依赖，SKIP 不计 FAIL）")
 
         # 3) 子进程实跑两个自检脚本（AST 语法解析无法发现运行时崩溃，如旧版 newline 参数）
         for nm, script in [("consistency实跑", "consistency_check.py"),
@@ -247,18 +249,25 @@ def main() -> int:
     static_checks()
     if not args.no_smoke:
         for name, ok in smoke().items():
-            check(f"冒烟 · {name}", ok)
+            if ok is None:
+                results.append((f"冒烟 · {name}", None, "可选依赖缺失，SKIP"))
+            else:
+                check(f"冒烟 · {name}", ok)
 
     print(f"\n=== electrical-plan-review 安装自检 @ {ROOT} ===")
     passed = 0
+    counted = 0
     for name, ok, detail in results:
+        if ok is None:
+            print(f"[SKIP] {name}" + (f" — {detail}" if detail else ""))
+            continue
+        counted += 1
         flag = "PASS" if ok else "FAIL"
         if ok:
             passed += 1
         print(f"[{flag}] {name}" + (f" — {detail}" if detail else ""))
-    total = len(results)
-    print(f"\n{passed}/{total} PASS")
-    return 0 if passed == total else 1
+    print(f"\n{passed}/{counted} PASS（SKIP 不计入分母）")
+    return 0 if passed == counted else 1
 
 
 if __name__ == "__main__":
