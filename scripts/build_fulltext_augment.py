@@ -97,9 +97,14 @@ gpath = os.path.join(SK, "强条条文库.csv")
 grows = list(csv.DictReader(open(gpath, encoding="utf-8-sig")))
 print("G号库", len(grows), "条")
 
-# 读Q号留档(用户清单原文)做交叉校验
+# 读Q号留档(用户清单原文)做交叉校验——可选增强：Q号库被 gitignore，干净克隆时降级不崩
 qpath = os.path.join(SK, "强条清单.csv")
-qrows = {r["库内编号"]: r for r in csv.DictReader(open(qpath, encoding="utf-8-sig"))}
+qrows = {}
+crosscheck = os.path.isfile(qpath)
+if crosscheck:
+    qrows = {r["库内编号"]: r for r in csv.DictReader(open(qpath, encoding="utf-8-sig"))}
+else:
+    print("[降级] 未找到 强条清单.csv（自备文件，不随仓库分发）：跳过Q号交叉校验，产物标注「未经交叉校验」")
 
 def norm(s):
     return re.sub(r"\s+", "", s or "")
@@ -185,7 +190,7 @@ for r in grows:
         "专业": gmajor,
         "原文全文": full.replace("\n", " "),
         "原文来源": src,
-        "匹配状态": status,
+        "匹配状态": status + ("" if crosscheck else "；未经Q号交叉校验（自备清单未入库）"),
         "可信度T": tier,
         "原文本完整性": r.get("文本完整性", ""),
     })

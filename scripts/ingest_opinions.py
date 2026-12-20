@@ -283,7 +283,7 @@ def main() -> int:
         (out_dir / out_name).write_text("\n".join(body), encoding="utf-8")
 
         summary.append({
-            "idx": idx, "name": p.name, "kind": kind, "enc": enc,
+            "idx": idx, "name": display_name, "kind": kind, "enc": enc,  # 索引统一用脱敏名，禁止原文名进产物
             "rows": len(rows), "status": status, "out": out_name,
             "stds": std_nums, "drawings": drawings, "meta": meta,
         })
@@ -308,6 +308,8 @@ def main() -> int:
         "",
         "> 本文件由 `scripts/ingest_opinions.py` 自动生成，供电气审图技能归纳要点使用。",
         "> 意见单里出现的人名、单位、工程编号属原始资料，**建库前必须脱敏**。",
+        f"> 脱敏模式：{'已自动脱敏' if do_redact else '未脱敏（--no-redact），禁止直接入库'}。",
+        "> 脱敏为正则匹配，不保证识别所有中文姓名/单位名称；入库前须人工复核（脱敏≠匿名化保证）。",
         "",
         "## 一、文件清单",
         "",
