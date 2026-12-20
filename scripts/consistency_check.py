@@ -325,6 +325,29 @@ def check_b(root: Path, rep: Report) -> None:
         rep.add("B", "条文级摘录未被当作精校原文（已核实原文应为 0 条）", not original,
                 f"异常升级 {len(original)} 条；本包不含精校条文原文",
                 loc=LIB_PATH, fix="改回「待核原书」或「已核实官方公告」")
+        # 1.0.14：用户提供汇编原文增补表（T2 逐字原文，非官方原书）
+        AUG_PATH = "references/data/强条条文库-原文增补.csv"
+        aug_path = root / AUG_PATH
+        if aug_path.is_file():
+            aug_rows = list(csv.DictReader(aug_path.open(encoding="utf-8-sig")))
+            rep.add("B", "原文增补表存在且为 641 条", len(aug_rows) == 641,
+                    f"实为 {len(aug_rows)} 条", loc=AUG_PATH,
+                    fix="重跑 build_gb55_fulltext.py 从网盘原文回填")
+            tiers = collections.Counter(
+                (r.get("可信度T", "") or "").split("-")[0] for r in aug_rows)
+            rep.add("B", "原文增补 T2=456/T5=54/T4=131（7份原文全入库）",
+                    tiers.get("T2") == 456 and tiers.get("T5") == 54 and tiers.get("T4") == 131,
+                    f"实为 {dict(tiers)}", loc=AUG_PATH,
+                    fix="核规范号+条文号双匹配与交叉校验，疑错配降 T5；确认7份网盘原文均已落盘")
+            no_text = [r.get("编号") for r in aug_rows
+                       if r.get("可信度T", "").startswith("T2") and not r.get("原文全文", "").strip()]
+            rep.add("B", "T2 条目均有原文全文", not no_text,
+                    f"缺原文 {len(no_text)} 条：{no_text[:6]}", loc=AUG_PATH,
+                    fix="T2 必须绑逐字原文，否则降 T4")
+        else:
+            rep.add("B", "原文增补表存在（1.0.14 用户提供汇编原文）", False,
+                    f"未找到 {AUG_PATH}", loc=AUG_PATH,
+                    fix="从 05-强条清单/00-网盘原文 提取并落盘")
 
 
 # ---------------------------------------------------------------- C 结构化意见证据
