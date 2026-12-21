@@ -18,8 +18,36 @@ import json
 from pathlib import Path
 
 
+ROOT = Path(__file__).resolve().parents[1]
+
+
 def load_csv(p: Path) -> list[dict]:
     return list(csv.DictReader(open(p, encoding="utf-8-sig")))
+
+
+def load_evidence_map() -> dict:
+    """1.0.32：检查项ID → 证据类型（强条条文库 G 号 + 26 项 L0 号），台账缺列时兜底回查。"""
+    m: dict[str, str] = {}
+    lp = ROOT / "references" / "data" / "强条条文库.csv"
+    if lp.is_file():
+        for r in csv.DictReader(open(lp, encoding="utf-8-sig")):
+            rid, et = (r.get("编号", "") or "").strip(), (r.get("证据类型", "") or "").strip()
+            if rid and et:
+                m[rid] = et
+    p0 = ROOT / "references" / "data" / "强条索引26项-证据类型.csv"
+    if p0.is_file():
+        for r in csv.DictReader(open(p0, encoding="utf-8-sig")):
+            rid, et = (r.get("检查项ID", "") or "").strip(), (r.get("证据类型", "") or "").strip()
+            if rid and et:
+                m[rid] = et
+    return m
+
+
+def evidence_of(r: dict, ev_map: dict) -> str:
+    et = (r.get("证据类型", "") or "").strip()
+    if et and et != "—":
+        return et
+    return ev_map.get((r.get("检查项ID", "") or "").strip(), "")
 
 
 def main() -> int:
@@ -50,6 +78,15 @@ def main() -> int:
     strong_not_run = sum(1 for r in strong_rows if _st(r) == "NOT_RUN")
     strong_blocked = sum(1 for r in strong_rows if _st(r) in ("BLOCKED", "UNREADABLE"))
     strong_na = sum(1 for r in strong_rows if _st(r) == "N/A")
+    # 1.0.32 平面类五数单列：证据类型含「平面图元」的强条行（台账列优先，缺列回查库）
+    ev_map = load_evidence_map()
+    plan_rows = [r for r in strong_rows if "平面图元" in evidence_of(r, ev_map)]
+    plan_applicable = sum(1 for r in plan_rows if _st(r) != "N/A")
+    plan_reviewed = sum(1 for r in plan_rows if _st(r) in ("PASS", "FAIL"))
+    plan_not_run = sum(1 for r in plan_rows if _st(r) == "NOT_RUN")
+    plan_blocked = sum(1 for r in plan_rows if _st(r) in ("BLOCKED", "UNREADABLE"))
+    plan_na = sum(1 for r in plan_rows if _st(r) == "N/A")
+    plan_limited = plan_not_run > 0
 
     applicable_books = excluded_books = applicable_clauses = mapped_items = 0
     if args.funnel and args.funnel.is_dir():
@@ -88,11 +125,24 @@ def main() -> int:
             "N/A": strong_na,
         },
         "逐条提审五数_口径": "仅统计来源含「强条」的台账行（强条条文库+强条索引26项）；非强条检查项不进五数",
+        "平面类五数": {
+            "平面类强条适用数": plan_applicable,
+            "已审数(PASS+FAIL)": plan_reviewed,
+            "未覆盖(NOT_RUN)": plan_not_run,
+            "BLOCKED": plan_blocked,
+            "N/A": plan_na,
+        },
+        "平面类五数_口径": "强条行中证据类型含「平面图元」的条目（含 混合（…平面图元…））；缺证据类型列时按检查项ID回查库",
+        "平面类未覆盖": plan_not_run,
+        "平面范围受限": plan_limited,
         "范围受限": limited,
         "出单说明": (f"适用规范 {applicable_books} 本（排除 {excluded_books} 本）/ 适用条文 {applicable_clauses} 条 / "
                  f"已映射检查项 {mapped_items} 项 / NOT_RUN {not_run}、BLOCKED {blocked}、N/A {na_cnt}"
                  + "；逐条提审：强条适用 " + str(strong_applicable) + " 条 / 已审(PASS+FAIL) " + str(strong_reviewed)
                  + " 条 / NOT_RUN " + str(strong_not_run) + " / BLOCKED " + str(strong_blocked) + " / N/A " + str(strong_na)
+                 + "；平面类强条：适用 " + str(plan_applicable) + " 条 / 已审(PASS+FAIL) " + str(plan_reviewed)
+                 + " / 未覆盖 " + str(plan_not_run) + " / BLOCKED " + str(plan_blocked) + " / N/A " + str(plan_na)
+                 + ("；平面范围受限（平面类未覆盖>0）" if plan_limited else "")
                  + ("；含 NOT_RUN，审查范围受限，不得标「完整审查完成」" if limited else "")),
     }
     if args.json_out:

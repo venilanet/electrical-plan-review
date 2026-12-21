@@ -799,6 +799,63 @@ def check_panel_layer(root: Path, rep: Report) -> None:
             "", fix="补 SKILL.md 3c-2 第6步与资源表")
 
 
+# ---------------------------------------------------------------- Q 平面图审查层（1.0.32）
+def check_plan_layer(root: Path, rep: Report) -> None:
+    """1.0.32：平面图审查层（证据类型 641+26 全量、脚本、SKILL、G11、平面类五数）。"""
+    files = ["references/平面图审查.md", "references/data/强条索引26项-证据类型.csv",
+             "references/data/证据类型分布.json", "scripts/tag_evidence_type.py",
+             "scripts/plan_sheets.py", "scripts/plan_legend.py", "scripts/plan_mapping.py",
+             "scripts/plan_devices.py", "scripts/plan_counts.py"]
+    miss = [f for f in files if not (root / f).is_file()]
+    rep.add("Q", "平面图审查层文件齐全", not miss, f"缺 {miss}", fix="恢复 1.0.32 新增文件")
+
+    import csv as _csv
+    import json as _json
+    from collections import Counter as _C
+    base_ok = {"文字", "平面图元", "计算", "混合"}
+    lp = root / "references" / "data" / "强条条文库.csv"
+    rows = list(_csv.DictReader(open(lp, encoding="utf-8-sig"))) if lp.is_file() else []
+    hdr = list(rows[0].keys()) if rows else []
+    bad = [r.get("编号") for r in rows if (r.get("证据类型", "") or "").split("（")[0] not in base_ok]
+    why = [r.get("编号") for r in rows if not (r.get("证据类型理由", "") or "").strip()]
+    rep.add("Q", "强条条文库 641 条证据类型全量标注（带标注理由）",
+            len(rows) == 641 and "证据类型" in hdr and "证据类型理由" in hdr and not bad and not why,
+            f"行 {len(rows)} / 非法 {len(bad)} / 缺理由 {len(why)}",
+            loc="references/data/强条条文库.csv", fix="跑 scripts/tag_evidence_type.py --apply")
+    p0 = root / "references" / "data" / "强条索引26项-证据类型.csv"
+    l0 = list(_csv.DictReader(open(p0, encoding="utf-8-sig"))) if p0.is_file() else []
+    bad0 = [r.get("检查项ID") for r in l0 if (r.get("证据类型", "") or "").split("（")[0] not in base_ok]
+    rep.add("Q", "26 个强条索引审查项证据类型全量标注", len(l0) == 26 and not bad0,
+            f"实有 {len(l0)} 行 / 非法 {len(bad0)}",
+            loc="references/data/强条索引26项-证据类型.csv", fix="重跑 scripts/tag_evidence_type.py --apply")
+    distp = root / "references" / "data" / "证据类型分布.json"
+    ok_dist = False
+    if distp.is_file() and rows:
+        d = _json.loads(distp.read_text(encoding="utf-8"))
+        calc = dict(_C(r["证据类型"].split("（")[0] for r in rows))
+        ok_dist = (d.get("强条条文库") == calc and d.get("总条数") == 667)
+    rep.add("Q", "证据类型分布与库一致（脚本生成、非手写）", ok_dist, "",
+            loc="references/data/证据类型分布.json", fix="跑 scripts/tag_evidence_type.py --apply")
+
+    pa = (root / "scripts" / "project_audit.py").read_text(encoding="utf-8")
+    rep.add("Q", "project_audit 含 G11 平面图元证据闸门", '"G11"' in pa, "", fix="恢复 G11 闸门")
+    bs = (root / "scripts" / "build_scope.py").read_text(encoding="utf-8")
+    rep.add("Q", "build_scope 清单带出证据类型列", "证据类型" in bs, "", fix="恢复证据类型列")
+    cov = (root / "scripts" / "build_coverage_summary.py").read_text(encoding="utf-8")
+    rep.add("Q", "覆盖汇总单列平面类五数与平面范围受限", "平面类五数" in cov and "平面范围受限" in cov, "",
+            fix="恢复平面类五数")
+    sh = (root / "scripts" / "build_checklist_sheets.py").read_text(encoding="utf-8")
+    rep.add("Q", "逐条核查表含证据类型与识别等级列", "证据类型" in sh and "识别等级" in sh, "",
+            fix="恢复两列")
+    sk = (root / "SKILL.md").read_text(encoding="utf-8")
+    doc = root / "references" / "平面图审查.md"
+    d = doc.read_text(encoding="utf-8") if doc.is_file() else ""
+    rep.add("Q", "SKILL/参考文档含 0.6 图纸数字化、3c-3 平面图元、G11、平面类五数、三级识别",
+            all(k in sk for k in ("0.6 图纸数字化前置", "3c-3 平面图元审查", "G11", "平面类五数"))
+            and all(k in d for k in ("证据类型", "平面图元", "指纹确定", "属性辅助", "未识别", "平面类五数", "G11")),
+            "", fix="补 SKILL 0.6/3c-3 与 references/平面图审查.md")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="P0 一致性自检（纯标准库）")
     ap.add_argument("--root", default=str(ROOT), help="技能包根目录")
@@ -841,6 +898,7 @@ def main() -> int:
     check_d(root, rep)
     check_sources(root, rep)
     check_panel_layer(root, rep)
+    check_plan_layer(root, rep)
     dates_results = check_f(root, rep, dates)
 
     if args.json:

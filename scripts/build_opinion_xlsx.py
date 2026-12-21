@@ -151,6 +151,14 @@ def build(src: Path, output: Path, *, aigc: bool, strict: bool = True,
 
     if coverage is not None:
         notes.append(("覆盖四数", coverage.get("出单说明", "覆盖统计缺失")))
+        pw = coverage.get("平面类五数")
+        if isinstance(pw, dict):
+            nr = pw.get("未覆盖(NOT_RUN)", 0)
+            notes.append(("平面类五数",
+                          f"平面类强条：适用 {pw.get('平面类强条适用数', 0)} 条 / "
+                          f"已审(PASS+FAIL) {pw.get('已审数(PASS+FAIL)', 0)} / 未覆盖 {nr} / "
+                          f"BLOCKED {pw.get('BLOCKED', 0)} / N/A {pw.get('N/A', 0)}"
+                          + ("；平面范围受限（平面类未覆盖>0）" if nr else "")))
     if checklist is not None:
         n = checklist.get("待人工核条数", 0)
         t5 = checklist.get("T5优先核条数", 0)

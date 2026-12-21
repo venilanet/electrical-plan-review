@@ -16,13 +16,31 @@ from pathlib import Path
 
 SPECIALS = ["供配电", "照明", "消防配电", "火灾自动报警", "弱电智能化",
             "防雷接地", "人防", "节能绿建", "机电抗震"]
-FIELDS = ["检查项ID", "来源", "专业", "规范依据", "状态", "判定说明",
-          "图号", "页码", "图面位置", "识别到的实际内容",
+FIELDS = ["检查项ID", "来源", "专业", "规范依据", "证据类型", "识别等级", "状态", "判定说明",
+          "图号", "页码", "图面位置", "坐标", "识别到的实际内容",
           "缺资料或无法识别原因", "不适用理由", "关联意见编号"]
 
 
 def load(p: Path) -> list[dict]:
     return list(csv.DictReader(open(p, encoding="utf-8-sig")))
+
+
+def _load_evidence_map() -> dict:
+    ROOT = Path(__file__).resolve().parents[1]
+    m: dict[str, str] = {}
+    lp = ROOT / "references" / "data" / "强条条文库.csv"
+    if lp.is_file():
+        for r in csv.DictReader(open(lp, encoding="utf-8-sig")):
+            rid, et = (r.get("编号", "") or "").strip(), (r.get("证据类型", "") or "").strip()
+            if rid and et:
+                m[rid] = et
+    p0 = ROOT / "references" / "data" / "强条索引26项-证据类型.csv"
+    if p0.is_file():
+        for r in csv.DictReader(open(p0, encoding="utf-8-sig")):
+            rid, et = (r.get("检查项ID", "") or "").strip(), (r.get("证据类型", "") or "").strip()
+            if rid and et:
+                m[rid] = et
+    return m
 
 
 def prof_of(r: dict) -> str:
@@ -67,9 +85,9 @@ def main() -> int:
             ws.append([(r.get(f, "") or "") for f in FIELDS])
         ws.freeze_panes = "A2"
         ws.auto_filter.ref = f"A1:{openpyxl.utils.get_column_letter(len(FIELDS))}{len(items)+1}"
-        for col, width in {"A": 14, "B": 18, "C": 12, "D": 26, "E": 12,
-                           "F": 40, "G": 10, "H": 8, "I": 18, "J": 36,
-                           "K": 30, "L": 24, "M": 14}.items():
+        for col, width in {"A": 14, "B": 18, "C": 12, "D": 26, "E": 16, "F": 14,
+                           "G": 10, "H": 40, "I": 10, "J": 8, "K": 18, "L": 18,
+                           "M": 36, "N": 30, "O": 24, "P": 14}.items():
             ws.column_dimensions[col].width = width
 
     # 汇总 sheet
@@ -91,6 +109,23 @@ def main() -> int:
     ws.append(["NOT_RUN", states.get("NOT_RUN", 0)])
     ws.append(["BLOCKED", states.get("BLOCKED", 0) + states.get("UNREADABLE", 0)])
     ws.append(["N/A", states.get("N/A", 0)])
+    # 1.0.32 平面类五数单列（证据类型含平面图元；缺列回查库）
+    ev_map = _load_evidence_map()
+    def _et(r):
+        et = (r.get("证据类型", "") or "").strip()
+        return et if et and et != "—" else ev_map.get((r.get("检查项ID", "") or "").strip(), "")
+    plan = [r for r in rows if "强条" in (r.get("来源", "") or "") and "平面图元" in _et(r)]
+    def _st(r):
+        return (r.get("状态", "") or "").strip()
+    ws.append(["", ""])
+    ws.append(["平面类五数（强条中证据类型含平面图元）", ""])
+    ws.append(["平面类强条适用数", sum(1 for r in plan if _st(r) != "N/A")])
+    ws.append(["已审数(PASS+FAIL)", sum(1 for r in plan if _st(r) in ("PASS", "FAIL"))])
+    ws.append(["未覆盖(NOT_RUN)", sum(1 for r in plan if _st(r) == "NOT_RUN")])
+    ws.append(["BLOCKED", sum(1 for r in plan if _st(r) in ("BLOCKED", "UNREADABLE"))])
+    ws.append(["N/A", sum(1 for r in plan if _st(r) == "N/A")])
+    if any(_st(r) == "NOT_RUN" for r in plan):
+        ws.append(["平面范围受限", "是（平面类未覆盖>0）"])
     ws.column_dimensions["A"].width = 30
     ws.column_dimensions["B"].width = 12
 

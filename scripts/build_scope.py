@@ -71,8 +71,29 @@ def applicability(cond: str, flags: dict) -> str:
         return "适用（必备专业默认排查，标签漏写不整组剔除）"
     return "适用"
 
+def load_evidence_map() -> tuple[dict, dict]:
+    """1.0.32：证据类型映射（强条条文库 G 号 + 26 项 L0 号），台账生成时带出。"""
+    lib_map, l0_map = {}, {}
+    lp = DATA / "强条条文库.csv"
+    if lp.is_file():
+        for r in csv.DictReader(open(lp, encoding="utf-8-sig")):
+            rid = (r.get("编号", "") or "").strip()
+            et = (r.get("证据类型", "") or "").strip()
+            if rid and et:
+                lib_map[rid] = et
+    p0 = DATA / "强条索引26项-证据类型.csv"
+    if p0.is_file():
+        for r in csv.DictReader(open(p0, encoding="utf-8-sig")):
+            rid = (r.get("检查项ID", "") or "").strip()
+            et = (r.get("证据类型", "") or "").strip()
+            if rid and et:
+                l0_map[rid] = et
+    return lib_map, l0_map
+
+
 def load_csv_sources(flags: dict) -> list[dict]:
     out = []
+    lib_map, _ = load_evidence_map()
     for fn, idcol, sumcol, condcol, risk in CSV_SOURCES:
         p = DATA / fn
         if not p.is_file():
@@ -85,12 +106,15 @@ def load_csv_sources(flags: dict) -> list[dict]:
             summary = (r.get(sumcol, "") or "")[:60].replace("\n", " ")
             verdict = applicability(cond, flags)
             out.append({"检查项ID": rid, "来源": fn.replace(".csv", ""), "检查项摘要": summary,
-                        "适用条件": cond, "风险等级": risk, "是否适用": verdict})
+                        "适用条件": cond, "风险等级": risk,
+                        "证据类型": lib_map.get(rid, "—") if fn == "强条条文库.csv" else "—",
+                        "是否适用": verdict})
     return out
 
 def load_md_sources(flags: dict) -> list[dict]:
     """解析 md 表格 ID：C01-C143（常见问题）、强条索引26项、跨专业E01-E08、正推120（P01-01…）"""
     out = []
+    _, l0_map = load_evidence_map()
     # 正推 120 项（审查要点-细化.md，12 组×10 项；无显式 ID，按组号+行序号生成稳定 ID Pnn-nn）
     p = REFS / "审查要点-细化.md"
     if p.is_file():
@@ -112,7 +136,7 @@ def load_md_sources(flags: dict) -> list[dict]:
             seq += 1
             out.append({"检查项ID": f"P{group:02d}-{seq:02d}", "来源": "正推细化表",
                         "检查项摘要": cells[0][:60], "适用条件": cells[3][:40] if cells[3] else "通用",
-                        "风险等级": "L2", "是否适用": "适用"})
+                        "风险等级": "L2", "证据类型": "—", "是否适用": "适用"})
     # C01-C143 常见问题反查
     p = REFS / "常见问题审查清单.md"
     if p.is_file():
@@ -121,7 +145,7 @@ def load_md_sources(flags: dict) -> list[dict]:
             if m:
                 out.append({"检查项ID": m.group(1), "来源": "常见问题反查143",
                             "检查项摘要": m.group(2).strip()[:60], "适用条件": "通用",
-                            "风险等级": "L2", "是否适用": "适用"})
+                            "风险等级": "L2", "证据类型": "—", "是否适用": "适用"})
     # 跨专业 E01-E08（全部 L1 必查接口）
     p = REFS / "跨专业接口审查.md"
     if p.is_file():
@@ -130,7 +154,7 @@ def load_md_sources(flags: dict) -> list[dict]:
             if m:
                 out.append({"检查项ID": m.group(1), "来源": "跨专业接口",
                             "检查项摘要": m.group(2).strip()[:60], "适用条件": "跨专业接口",
-                            "风险等级": "L1", "是否适用": "适用"})
+                            "风险等级": "L1", "证据类型": "—", "是否适用": "适用"})
     # 强条索引 26 项（编号 1-26，前缀 L0）
     # 触发条件：识别 L0 审查项表头（"# | 主题 | 审查动作"），而非依赖标题里恰含"26"字样。
     # 1.0.27 修复：原条件 `"26" in line and "审查项" in line and startswith("|")` 永远不匹配
@@ -150,9 +174,10 @@ def load_md_sources(flags: dict) -> list[dict]:
                 in_table = False  # 离开表格
             m = re.match(r"^\|\s*(\d{1,2})\s*\|([^|]*)\|", s)
             if in_table and m and 1 <= int(m.group(1)) <= 26:
-                out.append({"检查项ID": f"L0-{int(m.group(1)):02d}", "来源": "强条索引26项",
+                lid = f"L0-{int(m.group(1)):02d}"
+                out.append({"检查项ID": lid, "来源": "强条索引26项",
                             "检查项摘要": m.group(2).strip()[:60], "适用条件": "通规逐条",
-                            "风险等级": "L1", "是否适用": "适用"})
+                            "风险等级": "L1", "证据类型": l0_map.get(lid, "—"), "是否适用": "适用"})
         # 去重 L0（md 里其他表格也有 1-26 数字行）
         seen = set()
         dedup = []
@@ -221,11 +246,11 @@ def main() -> int:
     # L3 长尾抽样率声明：标记抽查比例，但不删行（全量保留供人工核）
     args.out.mkdir(parents=True, exist_ok=True)
     outp = args.out / "适用检查项清单.csv"
-    fields = ["检查项ID", "来源", "检查项摘要", "适用条件", "风险等级", "是否适用"]
+    fields = ["检查项ID", "来源", "检查项摘要", "适用条件", "风险等级", "证据类型", "是否适用"]
     # checkpoint 断点续跑：指纹一致则跳过重写
     import json
     fp_all = hashlib.md5("|".join(hashlib.md5(
-        f"{r['检查项ID']}|{r['来源']}|{r['检查项摘要']}|{r['是否适用']}".encode("utf-8")).hexdigest()
+        f"{r['检查项ID']}|{r['来源']}|{r['检查项摘要']}|{r.get('证据类型','')}|{r['是否适用']}".encode("utf-8")).hexdigest()
         for r in rows).encode("utf-8")).hexdigest()
     skip = False
     if args.checkpoint and args.checkpoint.is_file() and outp.is_file():
@@ -251,6 +276,9 @@ def main() -> int:
     print(f"  项目标签：{', '.join(sorted(tags))}")
     print(f"  总行 {len(rows)} | 风险 L1={risk.get('L1',0)} L2={risk.get('L2',0)} L3={risk.get('L3',0)}")
     print(f"  是否适用：{dict(verdict)}")
+    from collections import Counter as _C
+    et_c = _C(r.get("证据类型", "—").split("（")[0] for r in rows if "强条" in r["来源"])
+    print(f"  强条证据类型：{dict(et_c)}（逐条带出证据类型，平面图元项须平面图元证据）")
     print(f"  指纹去重后 {len(rows)} 行" + ("；checkpoint 命中，跳过重写" if skip else ""))
     if args.evidence_dir and args.evidence_dir.is_dir():
         # 证据文件存在性抽查：台账裁切图路径是否真实存在（存在性，不校验内容）

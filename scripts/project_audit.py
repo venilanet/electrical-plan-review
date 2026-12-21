@@ -195,6 +195,38 @@ def check_panel_gate(project: Path, rep: Report) -> None:
                         "平面图候选（含设备/风口/风管编号）须人工逐条核，核实后改 需核实=否")
 
 
+def check_plan_evidence(rows: list[dict], rep: Report) -> None:
+    """G11：平面图元证据闸门（1.0.32）。
+
+    证据类型含「平面图元」的台账行：状态为 PASS/FAIL 时必须同时有「图号」+「坐标」；
+    识别等级须与结论一致：指纹确定才可下确定性结论，属性辅助须在判定说明标「待确认」，
+    未识别不得判 PASS/FAIL（只计未覆盖）。无平面图元行时不报错（旧台账兼容）。
+    """
+    plan_rows = [(i + 2, r) for i, r in enumerate(rows)
+                 if "平面图元" in (r.get("证据类型", "") or "")]
+    if not plan_rows:
+        return
+    no_ev, bad_tier = [], []
+    for ln, r in plan_rows:
+        st = (r.get("状态", "") or "").strip()
+        if st in ("PASS", "FAIL"):
+            miss = [f for f in ("图号", "坐标") if not (r.get(f, "") or "").strip()]
+            if miss:
+                no_ev.append((ln, r.get("检查项ID"), miss))
+            tier = (r.get("识别等级", "") or "").strip()
+            why = (r.get("判定说明", "") or "")
+            if "未识别" in tier:
+                bad_tier.append((ln, r.get("检查项ID"), "未识别不得判" + st))
+            elif "属性辅助" in tier and "待确认" not in why:
+                bad_tier.append((ln, r.get("检查项ID"), "属性辅助须在判定说明标「待确认」"))
+    rep.add("G11", "平面图元条目 PASS/FAIL 须有图号+坐标", not no_ev,
+            f"缺证据 {len(no_ev)} 条：{no_ev[:5]}",
+            "平面类结论挂图号+坐标（坐标写 x,y）；无坐标不得判 PASS/FAIL，改 BLOCKED/NOT_RUN")
+    rep.add("G11", "平面图元识别等级与结论一致（未识别不得判PASS/FAIL；属性辅助标待确认）",
+            not bad_tier, f"不一致 {len(bad_tier)} 条：{bad_tier[:5]}",
+            "指纹确定才可下确定性结论；属性辅助写「待确认」；未识别计未覆盖（BLOCKED/NOT_RUN）")
+
+
 def audit(project: Path, full: bool = False) -> Report:
     rep = Report()
     ledger = find_ledger(project)
@@ -265,6 +297,8 @@ def audit(project: Path, full: bool = False) -> Report:
             bad_reason.append((i + 2, r.get("检查项ID"), "N/A 缺理由"))
     rep.add("G3", "阻塞/无法识别/不适用均写明原因", not bad_reason,
             f"缺 {len(bad_reason)} 条：{bad_reason[:5]}", "补写原因或理由")
+    # G11：平面图元证据校验（1.0.32，证据类型含平面图元的行走本闸门）
+    check_plan_evidence(rows, rep)
 
     # G5：覆盖率闸门（分子只数清单内 PASS/FAIL；分母剔除已确认 N/A；受限单列）
     scope_file = project / "适用检查项清单.csv"
@@ -809,6 +843,42 @@ def self_test() -> int:
         g10e = [x for x in r18.errors if x["gate"] == "G10" and "需核实" in x["name"]]
         ok = bool(g10e)
         print(f"[{'PASS' if ok else 'FAIL'}] 负例·电箱来源候选未消项被拦：{len(g10e)} 错误")
+        if not ok:
+            failures += 1
+        # G11：平面图元证据闸门（正例 / 无坐标 / 未识别判PASS / 属性辅助未标待确认）
+        p_h = ("检查项ID,来源,专业,规范依据,图号,页码,图面位置,识别到的实际内容,状态,判定说明,"
+               "缺资料或无法识别原因,不适用理由,需人工复核,关联意见编号,证据类型,识别等级,坐标\n")
+        p_ok = ("G195,强条条文库,火灾自动报警,GB 55036-2022 12.0.7,XF-12,7,屋面层,屋面无手报符号,"
+                "FAIL,不符合,,,是,一-1,平面图元,指纹确定,\"919680,-2031420\"\n")
+        p_scope = "检查项ID,来源,适用条件\nG195,强条条文库,火灾自动报警\n"
+        p19 = t / "g11_pos"; mk(p19, p_h + p_ok, p_scope)
+        r19 = audit(p19)
+        g11e = [x for x in r19.errors if x["gate"] == "G11"]
+        ok = not g11e
+        print(f"[{'PASS' if ok else 'FAIL'}] 正例·平面图元FAIL带图号坐标过G11：{len(g11e)} 错误")
+        if not ok:
+            for x in g11e:
+                print("   ", x["gate"], x["name"], x["detail"])
+            failures += 1
+        p20 = t / "g11_neg_nocoord"; mk(p20, p_h + p_ok.replace(',\"919680,-2031420\"', ","), p_scope)
+        r20 = audit(p20)
+        g11e = [x for x in r20.errors if x["gate"] == "G11" and "图号+坐标" in x["name"]]
+        ok = bool(g11e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·平面图元PASS/FAIL无坐标被拦：{len(g11e)} 错误")
+        if not ok:
+            failures += 1
+        p21 = t / "g11_neg_unknown"; mk(p21, p_h + p_ok.replace(",指纹确定,", ",未识别,"), p_scope)
+        r21 = audit(p21)
+        g11e = [x for x in r21.errors if x["gate"] == "G11" and "识别等级" in x["name"]]
+        ok = bool(g11e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·未识别等级判FAIL被拦：{len(g11e)} 错误")
+        if not ok:
+            failures += 1
+        p22 = t / "g11_neg_aux"; mk(p22, p_h + p_ok.replace("指纹确定,", "属性辅助（属性A=感烟）,", 1), p_scope)
+        r22 = audit(p22)
+        g11e = [x for x in r22.errors if x["gate"] == "G11" and "识别等级" in x["name"]]
+        ok = bool(g11e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·属性辅助判FAIL未标待确认被拦：{len(g11e)} 错误")
         if not ok:
             failures += 1
     print(f"自测结果：{'全部通过' if failures == 0 else str(failures) + ' 项失败'}")
