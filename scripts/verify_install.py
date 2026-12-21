@@ -244,6 +244,7 @@ def smoke() -> dict[str, bool | None]:
                                 ("project_audit实跑", "project_audit.py", "--self-test"),
                                 ("逐回路校核自测", "check_panel_circuits.py", "--self-test"),
                                 ("电箱对照校核自测", "check_panel_registry.py", "--self-test"),
+                                ("模板匹配自测", "plan_template_match.py", "--self-test"),
                                 ("证据类型标注校验", "tag_evidence_type.py", "--check")]:
             r3 = subprocess.run(
                 [sys.executable, str(SCRIPTS / script), arg],
