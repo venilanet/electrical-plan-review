@@ -209,23 +209,60 @@ def main() -> int:
             y["_sheet"] = s["图号"]
             plan_eq.append(y)
     plan_blocks = Counter(x["block_name"] for x in plan_eq)
+    # (块, 标注字母) 粒度计数：同形异义靠标注字母分（1.0.33）
+    plan_by_code = Counter((x["block_name"], ((x.get("attribs") or {}).get("$TEXT$") or "").strip())
+                           for x in plan_eq)
     legend_blocks = {it["符号块"] for it in items}
 
+    # 1.0.33 身份口径：属性A自述只作辅助信息，不参与身份判定。
+    # 识别等级：指纹确定（同块且标注字母一致；图例行无标注字母时同块即定）/
+    #           待确认（同形异义标注缺失或不符；异块几何相似≥0.90）/
+    #           未识别（图例未收录且几何不相似）——模板确定由 plan_template_match.py 第三通道补充。
     for it in items:
         b = it["符号块"]
+        code = (it.get("标注") or "").strip()
         it["指纹点数"] = FP[b]["n"] if b in FP else 0
-        it["平面实例数"] = plan_blocks.get(b, 0)
         it["平面块"] = b
-        if it["平面实例数"] > 0:
-            it["识别等级"] = "指纹确定"
-            it["相似度"] = 1.0
-        else:
-            other = sum(1 for x in ins if x["block_name"] == b)
+        n = sum(c for (blk, cd), c in plan_by_code.items() if blk == b and (not code or cd == code))
+        it["平面实例数"] = n
+        if n == 0:
+            other = plan_blocks.get(b, 0) or sum(1 for x in ins if x["block_name"] == b)
             it["识别等级"] = "平面未见（其他图出现）" if other else "平面未见（全图未见）"
             it["相似度"] = ""
+        else:
+            siblings = [r for r in items if r["符号块"] == b]
+            if len(siblings) > 1 and not code:
+                it["识别等级"] = "待确认（同形异义：图例行无标注字母）"
+            else:
+                it["识别等级"] = "指纹确定"
+            it["相似度"] = 1.0
         it["匹配档"] = it["识别等级"]
 
+    # 同块但标注字母缺失/不符的实例：不落入任何图例行 → 待确认（不许凭符号形状定身份）
+    covered = Counter()
+    for it in items:
+        if it["识别等级"] != "指纹确定":
+            continue
+        b = it["符号块"]
+        code = (it.get("标注") or "").strip()
+        if code:
+            covered[(b, code)] += it["平面实例数"]
+        else:
+            for (blk, cd), c in plan_by_code.items():
+                if blk == b:
+                    covered[(blk, cd)] += c
     unmatched = []
+    for (b, cd), cnt in sorted(plan_by_code.items(), key=lambda kv: (-kv[1], kv[0])):
+        if b not in legend_blocks or covered.get((b, cd)):
+            continue
+        rows_same = [r for r in items if r["符号块"] == b]
+        codes_avail = " / ".join(sorted({(r.get("标注") or "").strip() or "(无)" for r in rows_same}))
+        unmatched.append(dict(
+            平面块=b, 实例标注=cd or "(空)", 实例数=cnt, 属性A自述="",
+            最佳图例=rows_same[0]["图例名称"] if rows_same else "", 最佳图例块=b,
+            相似度=1.0, 识别等级="待确认（同形异义：标注缺失或不符）", 指纹点数=FP[b]["n"] if b in FP else 0,
+            图例行标注=codes_avail, 身份依据="同块但标注字母未核对到图例行（属性A不作身份依据）",
+        ))
     for b, cnt in plan_blocks.most_common():
         if b in legend_blocks:
             continue
@@ -236,15 +273,13 @@ def main() -> int:
                 bs, best = s, it
         vals = Counter(((x.get("attribs") or {}).get("A") or "").strip() for x in plan_eq if x["block_name"] == b)
         a_self = " / ".join(f"{k or '(空)'}×{v}" for k, v in vals.most_common(4))
-        has_attr = any(k for k in vals if k)
-        if bs >= 0.90 and has_attr:
-            tier = "属性辅助（待确认）"
-        else:
-            tier = "未识别"
+        # 属性A自述只作辅助信息记录（1.0.33），不再作为身份依据
+        tier = "待确认（几何相似，标注未核）" if bs >= 0.90 else "未识别"
         unmatched.append(dict(
-            平面块=b, 实例数=cnt, 属性A自述=a_self,
+            平面块=b, 实例标注="", 实例数=cnt, 属性A自述=a_self,
             最佳图例=best["图例名称"] if best else "", 最佳图例块=best["符号块"] if best else "",
             相似度=round(bs, 3), 识别等级=tier, 指纹点数=FP[b]["n"] if b in FP else 0,
+            图例行标注="", 身份依据="图例未收录该块；几何指纹相似度 %.3f；属性A仅辅助" % bs,
         ))
 
     args.outdir.mkdir(parents=True, exist_ok=True)
@@ -255,32 +290,43 @@ def main() -> int:
         w.writeheader()
         for it in items:
             w.writerow({k: it.get(k, "") for k in fields})
-    ufields = ["平面块", "实例数", "属性A自述", "最佳图例", "最佳图例块", "相似度", "识别等级", "指纹点数"]
+    ufields = ["平面块", "实例标注", "实例数", "属性A自述", "最佳图例", "最佳图例块", "相似度",
+               "识别等级", "指纹点数", "图例行标注", "身份依据"]
     with open(args.outdir / "02-平面未匹配块清单.csv", "w", encoding="utf-8-sig", newline="") as f:
         w = csv.DictWriter(f, fieldnames=ufields)
         w.writeheader()
         w.writerows(unmatched)
 
     tiers = Counter(it["识别等级"] for it in items)
-    attr = [u for u in unmatched if u["识别等级"].startswith("属性辅助")]
+    pend = [u for u in unmatched if u["识别等级"].startswith("待确认")]
     unk = [u for u in unmatched if u["识别等级"] == "未识别"]
+    inst_tier = Counter()
+    for it in items:
+        inst_tier[it["识别等级"]] += it["平面实例数"]
+    for u in unmatched:
+        inst_tier[u["识别等级"]] += u["实例数"]
     summary = {
         "目标平面图": [s["图号"] for s in target],
         "图例项数": len(items),
         "指纹确定项数": tiers.get("指纹确定", 0),
+        "待确认项数": sum(v for k, v in tiers.items() if k.startswith("待确认")),
         "平面未见项数": sum(v for k, v in tiers.items() if k.startswith("平面未见")),
         "平面未见": [it["图例名称"] for it in items if it["识别等级"].startswith("平面未见")],
         "平面EQUIP实例总数": len(plan_eq),
-        "指纹确定覆盖实例": sum(it["平面实例数"] for it in items if it["识别等级"] == "指纹确定"),
+        "实例按识别等级拆分": dict(inst_tier),
+        "指纹确定覆盖实例": inst_tier.get("指纹确定", 0),
         "平面块种数": len(plan_blocks),
         "未匹配块": {
-            "属性辅助（待确认）": {"种": len(attr), "实例": sum(u["实例数"] for u in attr),
-                                  "块": [u["平面块"] for u in attr]},
+            "待确认": {"种": len(pend), "实例": sum(u["实例数"] for u in pend),
+                       "块": [u["平面块"] for u in pend]},
             "未识别": {"种": len(unk), "实例": sum(u["实例数"] for u in unk),
-                      "块": [u["平面块"] for u in unk]},
+                       "块": [u["平面块"] for u in unk]},
         },
-        "三级定义": {"指纹确定": "图例块与平面块同块，几何指纹一致",
-                  "属性辅助（待确认）": "图例未收录，几何相似≥0.90 且块属性A有自述名称",
+        "身份口径（1.0.33）": "图例一行=完整身份定义（符号+标注字母+名称+参数+安装方式）；"
+                          "平面实例须符号几何+邻近标注字母双重对到图例行；属性A自述只作辅助信息，不作身份依据；"
+                          "模板确定由 plan_template_match.py 第三通道补充",
+        "等级定义": {"指纹确定": "图例同块且标注字母一致（图例行无标注字母时同块即定）",
+                  "待确认": "同块但标注字母缺失/不符（同形异义），或异块几何相似≥0.90 —— 须模板匹配/人工核标注后才可定身份",
                   "未识别": "图例未收录且几何不相似，列出不猜，计未覆盖"},
     }
     (args.outdir / "02-图例映射汇总.json").write_text(
@@ -288,10 +334,11 @@ def main() -> int:
 
     print(f"图例项 {len(items)}（清洗后）｜指纹确定 {summary['指纹确定项数']} 项 / 覆盖实例 "
           f"{summary['指纹确定覆盖实例']}/{len(plan_eq)}｜平面未见 {summary['平面未见项数']} 项")
-    print(f"平面块 {len(plan_blocks)} 种：未匹配 {len(unmatched)} 种 = 属性辅助（待确认）{len(attr)} 种/"
-          f"{sum(u['实例数'] for u in attr)} 实例 + 未识别 {len(unk)} 种/{sum(u['实例数'] for u in unk)} 实例")
-    for u in attr + unk:
-        print(f"  {u['实例数']:4d} {u['平面块']:26s} {u['识别等级']:16s} {u['属性A自述'][:28]}")
+    print(f"平面块 {len(plan_blocks)} 种：未匹配 {len(unmatched)} 组 = 待确认 {len(pend)} 组/"
+          f"{sum(u['实例数'] for u in pend)} 实例 + 未识别 {len(unk)} 组/{sum(u['实例数'] for u in unk)} 实例")
+    print("实例按识别等级拆分：", dict(inst_tier))
+    for u in pend + unk:
+        print(f"  {u['实例数']:4d} {u['平面块']:26s} {u['实例标注'] or '(空)':6s} {u['识别等级']:22s} {u['属性A自述'][:24]}")
     return 0
 
 

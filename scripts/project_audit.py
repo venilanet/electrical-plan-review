@@ -217,14 +217,46 @@ def check_plan_evidence(rows: list[dict], rep: Report) -> None:
             why = (r.get("判定说明", "") or "")
             if "未识别" in tier:
                 bad_tier.append((ln, r.get("检查项ID"), "未识别不得判" + st))
+            elif "待确认" in tier and "待确认" not in why:
+                bad_tier.append((ln, r.get("检查项ID"), tier + " 须在判定说明标「待确认」"))
             elif "属性辅助" in tier and "待确认" not in why:
                 bad_tier.append((ln, r.get("检查项ID"), "属性辅助须在判定说明标「待确认」"))
     rep.add("G11", "平面图元条目 PASS/FAIL 须有图号+坐标", not no_ev,
             f"缺证据 {len(no_ev)} 条：{no_ev[:5]}",
             "平面类结论挂图号+坐标（坐标写 x,y）；无坐标不得判 PASS/FAIL，改 BLOCKED/NOT_RUN")
-    rep.add("G11", "平面图元识别等级与结论一致（未识别不得判PASS/FAIL；属性辅助标待确认）",
+    rep.add("G11", "平面图元识别等级与结论一致（未识别/待确认不得判PASS/FAIL；待确认须标注）",
             not bad_tier, f"不一致 {len(bad_tier)} 条：{bad_tier[:5]}",
-            "指纹确定才可下确定性结论；属性辅助写「待确认」；未识别计未覆盖（BLOCKED/NOT_RUN）")
+            "指纹确定/模板确定才可下确定性结论；待确认（几何相似/同形异义/旧属性辅助）判定说明须写「待确认」；未识别计未覆盖")
+
+
+def check_plan_channel(rows: list[dict], rep: "Report") -> None:
+    """G12：双通道分工闸门（1.0.33）。
+
+    分工铁律（使用者 2026-12-21 定）：
+    1. 存在性、数量、坐标、间距：图元数据通道说了算；视觉计数只作粗筛，不进台账、不进意见单。
+    2. 语义疑似：视觉只提线索，须经数据复核或人工确认后才可成结论。
+    3. 视觉结论永不单独判 PASS。
+    4. 结论来源标注：台账 `结论来源` 列（数据 / 视觉线索经数据复核 / 视觉线索经人工确认）；
+       来源含视觉且未经复核的条目状态不得为 PASS/FAIL；出现「视觉粗数」列且有值即拦截
+       （视觉计数不进台账）。无 `结论来源` 列时兼容旧台账（仅查「视觉粗数」）。
+    """
+    bad_src, vis_cnt = [], []
+    for i, r in enumerate(rows):
+        st = (r.get("状态", "") or "").strip()
+        src = (r.get("结论来源", "") or "").strip()
+        if ("视觉" in src and "经数据复核" not in src and "经人工确认" not in src
+                and st in ("PASS", "FAIL")):
+            bad_src.append((i + 2, r.get("检查项ID"), src, st))
+    if rows and "视觉粗数" in rows[0]:
+        for i, r in enumerate(rows):
+            if (r.get("视觉粗数", "") or "").strip():
+                vis_cnt.append((i + 2, r.get("检查项ID"), r.get("视觉粗数", "")))
+    rep.add("G12", "视觉来源未经复核不得判PASS/FAIL", not bad_src,
+            f"违规 {len(bad_src)} 条：{bad_src[:5]}",
+            "结论来源填 视觉线索经数据复核 / 视觉线索经人工确认 后才可 PASS/FAIL；否则改 BLOCKED/待确认")
+    rep.add("G12", "视觉计数不进台账（视觉粗数列不得有值）", not vis_cnt,
+            f"违规 {len(vis_cnt)} 条：{vis_cnt[:5]}",
+            "存在性/数量/坐标/间距以图元数据通道为准；视觉粗数只进 视觉疑似清单，不进台账")
 
 
 def audit(project: Path, full: bool = False) -> Report:
@@ -299,6 +331,8 @@ def audit(project: Path, full: bool = False) -> Report:
             f"缺 {len(bad_reason)} 条：{bad_reason[:5]}", "补写原因或理由")
     # G11：平面图元证据校验（1.0.32，证据类型含平面图元的行走本闸门）
     check_plan_evidence(rows, rep)
+    # G12：双通道分工闸门（1.0.33，视觉来源未经复核不得判 PASS/FAIL；视觉计数不进台账）
+    check_plan_channel(rows, rep)
 
     # G5：覆盖率闸门（分子只数清单内 PASS/FAIL；分母剔除已确认 N/A；受限单列）
     scope_file = project / "适用检查项清单.csv"
@@ -879,6 +913,43 @@ def self_test() -> int:
         g11e = [x for x in r22.errors if x["gate"] == "G11" and "识别等级" in x["name"]]
         ok = bool(g11e)
         print(f"[{'PASS' if ok else 'FAIL'}] 负例·属性辅助判FAIL未标待确认被拦：{len(g11e)} 错误")
+        if not ok:
+            failures += 1
+        p22b = t / "g11_neg_pend"; mk(p22b, p_h + p_ok.replace("指纹确定,", "待确认（几何相似，标注未核）,", 1),
+                                      p_scope)
+        r22b = audit(p22b)
+        g11e = [x for x in r22b.errors if x["gate"] == "G11" and "识别等级" in x["name"]]
+        ok = bool(g11e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·待确认判FAIL未标注被拦：{len(g11e)} 错误")
+        if not ok:
+            failures += 1
+        # G12：双通道分工闸门（视觉来源未复核判PASS / 视觉粗数进台账 / 正例放行）
+        g12_h = p_h.rstrip("\n") + ",结论来源,视觉粗数\n"
+        g12_row = p_ok[:-1] + ",视觉线索经数据复核,\n"          # 正例：视觉线索已经数据复核
+        p23 = t / "g12_pos"; mk(p23, g12_h + g12_row, p_scope)
+        r23 = audit(p23)
+        g12e = [x for x in r23.errors if x["gate"] == "G12"]
+        ok = not g12e
+        print(f"[{'PASS' if ok else 'FAIL'}] 正例·视觉线索经数据复核判FAIL过G12：{len(g12e)} 错误")
+        if not ok:
+            for x in g12e:
+                print("   ", x["gate"], x["name"], x["detail"])
+            failures += 1
+        g12_neg1 = p_ok[:-1].replace(",指纹确定,", ",待确认（几何相似，标注未核）,") \
+            .replace("不符合", "不符合（待确认）") + ",视觉线索（未复核）,\n"
+        p24 = t / "g12_neg_src"; mk(p24, g12_h + g12_neg1, p_scope)
+        r24 = audit(p24)
+        g12e = [x for x in r24.errors if x["gate"] == "G12" and "视觉来源" in x["name"]]
+        ok = bool(g12e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·视觉来源未复核判FAIL被拦：{len(g12e)} 错误")
+        if not ok:
+            failures += 1
+        g12_neg2 = p_ok[:-1] + ",数据,61\n"                     # 视觉粗数进台账
+        p25 = t / "g12_neg_count"; mk(p25, g12_h + g12_neg2, p_scope)
+        r25 = audit(p25)
+        g12e = [x for x in r25.errors if x["gate"] == "G12" and "视觉粗数" in x["name"]]
+        ok = bool(g12e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·视觉粗数进台账被拦：{len(g12e)} 错误")
         if not ok:
             failures += 1
     print(f"自测结果：{'全部通过' if failures == 0 else str(failures) + ' 项失败'}")

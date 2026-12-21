@@ -2,6 +2,9 @@
 PyMuPDF>=1.23.0
 # 核心：审查意见单 Markdown → 可填写 Excel
 openpyxl>=3.1.0
+# 第三通道：图例符号模板匹配（plan_template_match.py）
+numpy>=1.24
+Pillow>=9.0
 # 可选：读取自备 .doc 意见单（HTML 伪装 / OLE2 / 纯文本）
 beautifulsoup4>=4.12.0
 lxml>=4.9.0

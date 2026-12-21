@@ -803,6 +803,7 @@ def check_panel_layer(root: Path, rep: Report) -> None:
 def check_plan_layer(root: Path, rep: Report) -> None:
     """1.0.32：平面图审查层（证据类型 641+26 全量、脚本、SKILL、G11、平面类五数）。"""
     files = ["references/平面图审查.md", "references/data/强条索引26项-证据类型.csv",
+             "assets/视觉疑似清单-模板.csv", "scripts/plan_template_match.py",
              "references/data/证据类型分布.json", "scripts/tag_evidence_type.py",
              "scripts/plan_sheets.py", "scripts/plan_legend.py", "scripts/plan_mapping.py",
              "scripts/plan_devices.py", "scripts/plan_counts.py"]
@@ -852,7 +853,9 @@ def check_plan_layer(root: Path, rep: Report) -> None:
     d = doc.read_text(encoding="utf-8") if doc.is_file() else ""
     rep.add("Q", "SKILL/参考文档含 0.6 图纸数字化、3c-3 平面图元、G11、平面类五数、三级识别",
             all(k in sk for k in ("0.6 图纸数字化前置", "3c-3 平面图元审查", "G11", "平面类五数"))
-            and all(k in d for k in ("证据类型", "平面图元", "指纹确定", "属性辅助", "未识别", "平面类五数", "G11")),
+            and all(k in d for k in ("证据类型", "平面图元", "指纹确定", "模板确定", "待确认", "未识别",
+                                "属性辅助", "平面类五数", "G11", "G12", "双通道", "视觉疑似清单", "误报归因",
+                                "同形异义", "视觉粗数", "重叠 15%")),
             "", fix="补 SKILL 0.6/3c-3 与 references/平面图审查.md")
 
 

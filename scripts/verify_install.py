@@ -62,7 +62,8 @@ REQUIRED_FILES = [
     "references/平面图审查.md", "references/data/强条索引26项-证据类型.csv",
     "references/data/证据类型分布.json", "scripts/tag_evidence_type.py",
     "scripts/plan_sheets.py", "scripts/plan_legend.py", "scripts/plan_mapping.py",
-    "scripts/plan_devices.py", "scripts/plan_counts.py",
+    "scripts/plan_devices.py", "scripts/plan_counts.py", "scripts/plan_template_match.py",
+    "assets/视觉疑似清单-模板.csv",
     "config/本地规范库路径.example.json", "examples/示例-反向检索回链.md",
     "examples/示例-审查意见单.md", "examples/示例-依据明细.md", "examples/README.md",
 ]

@@ -102,30 +102,32 @@ def main() -> int:
         code = (at.get("$TEXT$") or "").strip()
         cands = legend_by_block.get(b, [])
         if cands:
-            it = cands[0]
-            if len(cands) > 1:
-                for c in cands:
-                    if code and c["标注"] == code:
-                        it = c
-                        break
-                else:
-                    for c in cands:
-                        if atA and (atA == c["图例名称"] or atA in c["图例名称"]):
-                            it = c
-                            break
-            name = it["图例名称"]
-            tier = "指纹确定"
+            # 1.0.33：图例一行=完整身份（符号+标注字母+名称+参数+安装方式）。
+            # 同块多行（同形异义）必须按标注字母对行；字母缺失/不符 → 待确认，不许凭属性A或符号形状定身份。
+            code_matched = [c for c in cands if code and (c.get("标注") or "").strip() == code]
+            if code_matched:
+                it = code_matched[0]
+                tier = it.get("识别等级") or "指纹确定"
+                name = it["图例名称"]
+            elif len(cands) == 1 and not (cands[0].get("标注") or "").strip():
+                it = cands[0]
+                tier = it.get("识别等级") or "指纹确定"
+                name = it["图例名称"]
+            else:
+                it = cands[0]
+                tier = "待确认（同形异义：标注缺失或不符）"
+                name = it["图例名称"] + "（标注未核）"
             conflict = ""
             if atA and atA not in name and name not in atA:
                 if "迫降" in name and atA == "地面接线盒":
                     conflict = "属性A=地面接线盒（块残留，按图例定名为迫降按钮）"
                 else:
-                    conflict = f"属性A={atA}"
+                    conflict = f"属性A={atA}（仅辅助信息，不作身份依据）"
             key, src = (name, b), "图例"
         else:
             u = unm_by.get(b, {})
-            name = atA or "(属性A空)"
             tier = u.get("识别等级", "未识别")
+            name = atA or "(属性A空)"   # 属性A仅辅助信息（1.0.33），展示用；身份等级来自映射/未匹配清单
             conflict = ""
             key, src = ("图例未收录:" + name, b), "图例未收录"
         rows.append((x, key, name, tier, conflict, src))
@@ -247,7 +249,13 @@ def main() -> int:
         标签内8m无探测器=sum(label_counts[k] - within.get(k, 0) for k in label_counts),
         口径="最近房间名标签 ≤8m 近似；无闭合房间边界，不能判房间漏设（BLOCKED）",
     )
-    json.dump(dict(设备组数=len(dev_rows), 设备实例数=len(equip), 间距=sp_summary,
+    inst_tier = Counter()
+    for x, key, name, tier, conflict, src in rows:
+        inst_tier[tier] += 1
+    json.dump(dict(设备组数=len(dev_rows), 设备实例数=len(equip),
+                   按识别等级拆分=dict(inst_tier),
+                   身份口径="属性A自述只作辅助信息，不作身份依据（1.0.33）；属性完整度为数据质量指标",
+                   间距=sp_summary,
                    房间=room_summary, 非EQUIP层实例=dict(other_layers)),
               open(args.outdir / "03-设备与间距汇总.json", "w", encoding="utf-8"),
               ensure_ascii=False, indent=2)
