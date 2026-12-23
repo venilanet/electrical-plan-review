@@ -18,6 +18,7 @@
 | 电箱名称三源对照 | 系统图↔平面图↔竖向干线逐箱对照：名称写法冲突/干线漏列→FAIL，单侧未见→BLOCKED（疑似漏箱/漏注）；`extract_panel_registry.py` + `check_panel_registry.py`，G10 闸门 |
 | **配电箱系统深度审查** | 3c-2 之上的计算与关联层（1.0.35）：九步流程逐箱逐回路独立复算负荷/电流/载流量/电压损失/N-PE/短路分断，检查接地保护与箱体安装条件，跨 7 类图纸核五要素一致性；缺参不假设、依据不编造条号；输出 12 字段 A～D 级问题记录与计算明细，回路覆盖率 100%，G13 闸门；`panel_deep_audit.py` |
 | **全范围视觉审查与全面性覆盖** | 3c-5（1.0.36）：收到任何电气图纸即按视觉十二条 V01～V12 全范围目视（逐张图签/目录、转曲图 ≥3.2× 放大复核、系统图拓扑、箱系统图逐回路、平面布点、图例标注、线路敷设、接地保护、箱体安装、跨图纸五要素、疑似闭环、证据入意见）并逐张登记 14 列视觉台账；全面性八条 M01～M08 要求已收图目视覆盖 100%、9 专业全过、逐回路 100%、跨图纸全对照；沿用双通道纪律（视觉粗数不进台账、视觉永不单独判 PASS）；`visual_coverage_audit.py` 输出覆盖度汇总与报告，G14 闸门 |
+| **文字漏检差集** | 3c-5 补充校验（1.0.37）：图元文字全量（`query --text "." --regex --limit 0`）× 目视记录的图面可见文字，规范化差集输出「图元有_图面未见 / 疑似缺字 / 部分匹配 / 图面有_图元无」线索清单；只提示放大复核，不得直接判 PASS/FAIL；`text_vision_diff.py`，纯标准库 |
 | 平面图审查 | 强条证据类型（文字/平面图元/计算/混合）逐条标注 641+26；DWG 先做图纸数字化 5 步（图框逐框拆→图例说明→几何指纹映射→设备清单→计数口径对账）；设备身份=图例符号+标注字母双重匹配（属性A不作身份依据），识别等级四级拆分计数；**双通道分工**——存在性/数量/坐标/间距以数据为准、视觉只提线索（视觉疑似清单→复核→回填台账，G12），平面类结论必须挂图号+坐标（G11），平面类五数单列、未覆盖>0 写「平面范围受限」；第三通道模板匹配 `plan_template_match.py`（块结构不可靠时的确定性补充）；火报平面已固化，其余专业平面未固化→计未覆盖 |
 | 图内自洽性 | 同一参数在设计说明、系统图、平面、图例、计算书之间是否打架；计算书明细与合计是否自洽 |
 | 转曲 PDF 读图 | CAD 出图常把文字转成曲线（无文字层），内置诊断 + 低倍整页 / 高倍局部渲染脚本 |
@@ -177,7 +178,7 @@ electrical-plan-review/
 │   ├── 意见归类.md / 意见措辞.md / 意见单规范.md
 │   ├── 旧规范禁用清单.md / 条文回链.md / 载流量核查.md / 强条清单接入.md
 │   └── data/                     规范主库 CSV + 641 条分级条文库 + 示例数据表 + 自备清单模板
-├── scripts/                      render_vector_pdf / build_opinion_xlsx / ingest_opinions / verify_install / consistency_check / search_local_spec(本地库检索) / build_scope / build_funnel / build_coverage_summary / build_checklist_sheets / build_review_checklist / project_audit / benchmark_eval
+├── scripts/                      render_vector_pdf / build_opinion_xlsx / ingest_opinions / verify_install / consistency_check / search_local_spec(本地库检索) / build_scope / build_funnel / build_coverage_summary / build_checklist_sheets / build_review_checklist / project_audit / benchmark_eval / visual_coverage_audit / text_vision_diff(文字漏检差集)
 ├── examples/                     合成示例（虚构项目）
 └── docs/                         架构重构任务书（唯一执行依据）+ 架构改造实施方案（现状盘点/阶段0回报/分阶段计划）
 ```

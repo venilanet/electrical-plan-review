@@ -78,6 +78,8 @@ REQUIRED_FILES = [
     # 1.0.36 全范围视觉审查与全面性覆盖（3c-5）
     "references/全范围视觉审查与全面性覆盖.md", "references/视觉审查清单.md",
     "assets/全范围视觉审查台账-模板.csv", "scripts/visual_coverage_audit.py",
+    # 1.0.37 文字漏检差集（图元文字 × 视觉文字，3c-5 补充校验）
+    "scripts/text_vision_diff.py",
     "config/本地规范库路径.example.json", "examples/示例-反向检索回链.md",
     "examples/示例-审查意见单.md", "examples/示例-依据明细.md", "examples/README.md",
 ]
@@ -259,6 +261,7 @@ def smoke() -> dict[str, bool | None]:
                                 ("逐回路校核自测", "check_panel_circuits.py", "--self-test"),
                                 ("深度审查引擎自测", "panel_deep_audit.py", "--self-test"),
                                 ("视觉覆盖引擎自测", "visual_coverage_audit.py", "--self-test"),
+                                ("文字视觉差集自测", "text_vision_diff.py", "--self-test"),
                                 ("电箱对照校核自测", "check_panel_registry.py", "--self-test"),
                                 ("模板匹配自测", "plan_template_match.py", "--self-test"),
                                 ("证据类型标注校验", "tag_evidence_type.py", "--check")]:

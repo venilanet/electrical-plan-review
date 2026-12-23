@@ -216,6 +216,7 @@ agent_created: true
 4. **全面性八条 M01～M08**：图纸张级 100% 目视、9 专业全过、L0／120／143 逐项标状态（`未覆盖≠符合`）、逐回路 100%、配电箱全编号与供电树、跨图纸五要素、A/B/C/D＋三态、覆盖度汇总与出单闸门。缺资料时声明范围受限并列 `BLOCKED`，不得宣称整套已审完。
 5. **执行**：`python scripts/visual_coverage_audit.py --ledger 全范围视觉审查台账.csv --out-dir <目录>`（可加 `--suspicious / --circuits / --calcs / --scope / --ledger-main`）→ `全范围视觉与覆盖度汇总.json`、`全范围视觉与覆盖度报告.md`。
 6. **闸门 G14**（`project_audit.py`）：存在视觉台账即校验 14 列、枚举合法、未目视/无法目视有原因、视觉发现与疑似清单对账、汇总与台账同源、已收图目视覆盖率 100%（无法目视单列受限）、M04 逐回路覆盖率 100%。G11/G12/G14 未过禁止出单；四列表意见单版式与 ≤90 字口径不变。
+7. **文字漏检差集（1.0.37 补充校验，建议逐张已目视图纸执行）**：先取图元文字全量 `maiyulao-cad query <dwg> --text "." --regex --limit 0 --json`（须 `truncated=false`），再由目视记录 `图面视觉文字清单`（CSV/JSON/TXT），跑 `python scripts/text_vision_diff.py --texts <query.json> --vision <视觉文字清单.csv> --out-dir <目录> --drawing <图号>` → `文字视觉差集清单.csv`＋`文字视觉差集汇总.json`。差异类型 `图元有_图面未见`（疑似转曲/字体缺失/图层关闭/遮挡/漏读）、`疑似缺字`（□/�）、`部分匹配`、`图面有_图元无`（疑似视觉误读/幻觉）。**差集只是线索**：须 ≥3.2× 放大回原图复核回填 `复核结果`，成立的按既有流程进 `视觉疑似清单.csv`，不得直接判 PASS/FAIL；`missing_shx_fonts` 非空时在报告注明字体缺失。纯标准库，不引入 ODA/ezdxf/Ollama。
 
 ### 3d 常见问题反查（审图必做）
 
