@@ -195,6 +195,173 @@ def check_panel_gate(project: Path, rep: Report) -> None:
                         "平面图候选（含设备/风口/风管编号）须人工逐条核，核实后改 需核实=否")
 
 
+def check_panel_deep_gate(project: Path, rep: Report) -> None:
+    """G13：配电箱系统深度审查（3c-4，仅当存在 配电箱深度审查-问题记录.csv 时触发）。"""
+    prob = project / "配电箱深度审查-问题记录.csv"
+    if not prob.is_file():
+        return
+    prows, pcols = read_csv(prob)
+    need = ["问题编号", "问题等级", "图纸名称及编号", "配电箱编号", "回路编号",
+            "原设计参数", "复核计算结果", "问题描述", "规范依据", "整改建议",
+            "证据位置", "可信程度", "判断状态", "规则编号", "计算明细行号"]
+    miss = [c for c in need if c not in pcols]
+    rep.add("G13", "深度审查问题记录12字段+3内部列齐全", not miss, f"缺列 {miss}",
+            "对照 assets/配电箱深度审查-问题记录-模板.csv 重跑 panel_deep_audit.py")
+    if miss:
+        return
+    sfile = project / "配电箱深度审查汇总.json"
+    cfile = project / "配电箱深度审查-计算明细.csv"
+    rfile = project / "配电箱深度审查报告.md"
+    absent = [p.name for p in (sfile, cfile, rfile) if not p.is_file()]
+    rep.add("G13", "存在深度审查问题记录须有汇总/计算明细/报告", not absent,
+            f"缺 {absent}", "重跑 python scripts/panel_deep_audit.py --circuits 配电系统图-电箱回路清单.csv")
+    bad_lv = sorted({r.get("问题等级", "").strip() for r in prows} - {"A", "B", "C", "D"})
+    bad_st = sorted({r.get("判断状态", "").strip() for r in prows} - {"确定错误", "疑似问题", "资料不足"})
+    rep.add("G13", "问题等级A/B/C/D与三态枚举合法", not bad_lv and not bad_st,
+            f"非法等级 {bad_lv}；非法状态 {bad_st}", "按 04-问题分级与报告.md 修正")
+    no_ev = [r.get("问题编号", "") for r in prows
+             if r.get("判断状态", "").strip() == "确定错误"
+             and any(not (r.get(f, "") or "").strip() for f in
+                     ("问题描述", "规范依据", "整改建议", "证据位置"))]
+    rep.add("G13", "确定错误须有原因/依据/建议/证据位置", not no_ev,
+            f"缺项 {len(no_ev)}：{no_ev[:6]}", "补齐12字段；依据只写真实标准号+条文号待核原书")
+    bad_d = [r.get("问题编号", "") for r in prows
+             if r.get("问题等级", "").strip() == "D" and "违反强条" in (r.get("规范依据", "") + r.get("问题描述", ""))]
+    rep.add("G13", "D级优化建议不得写成违反强条", not bad_d,
+            f"违规 {len(bad_d)}：{bad_d[:6]}", "D级只写建议，规范依据栏不得写强制要求")
+    bad_missing = [r.get("问题编号", "") for r in prows
+                   if r.get("判断状态", "").strip() == "资料不足" and "不足" not in
+                   (r.get("复核计算结果", "") + r.get("整改建议", "") + r.get("问题描述", ""))]
+    rep.add("G13", "资料不足不得按设计错误判定", not bad_missing,
+            f"违规 {len(bad_missing)}：{bad_missing[:6]}", "写清缺什么、影响哪项校核，不得判错误")
+    if sfile.is_file():
+        try:
+            sj = json.loads(sfile.read_text(encoding="utf-8"))
+        except Exception as e:  # noqa: BLE001
+            sj = {}
+            rep.add("G13", "配电箱深度审查汇总.json 可解析", False, str(e), "重跑 panel_deep_audit.py")
+        lv = Counter((r.get("问题等级", "") or "").strip() for r in prows)
+        st = Counter((r.get("判断状态", "") or "").strip() for r in prows)
+        same = (sj.get("问题总数") == len(prows)
+                and isinstance(sj.get("等级分布"), dict)
+                and all(int(sj["等级分布"].get(k, 0)) == lv.get(k, 0) for k in "ABCD")
+                and isinstance(sj.get("判断状态分布"), dict)
+                and all(int(sj["判断状态分布"].get(k, 0)) == st.get(k, 0)
+                        for k in ("确定错误", "疑似问题", "资料不足")))
+        rep.add("G13", "问题总数与等级/状态分布同源对账", same,
+                f"记录 {len(prows)} / 汇总 {sj.get('问题总数')}；{dict(lv)} / {sj.get('等级分布')}",
+                "重跑 panel_deep_audit.py；问题记录与汇总不得手改")
+        # 回路覆盖率 100%
+        circuits = project / "配电系统图-电箱回路清单.csv"
+        if circuits.is_file():
+            crows, _ = read_csv(circuits)
+            want = {(r.get("图号", ""), r.get("电箱编号", ""), r.get("回路编号", "")) for r in crows}
+            got = set()
+            if cfile.is_file():
+                arows, _ = read_csv(cfile)
+                got = {(r.get("图号", ""), r.get("电箱编号", ""), r.get("回路编号", ""))
+                       for r in arows if "（箱级）" not in (r.get("计算项", "") or "")}
+            rep.add("G13", "计算明细回路覆盖率100%（不遗漏已识别回路）", got == want,
+                    f"清单 {len(want)} 回路 / 明细覆盖 {len(got)} 回路；漏 {len(want - got)}",
+                    "重跑 panel_deep_audit.py；不得抽查或删行")
+
+
+def check_visual_coverage_gate(project: Path, rep: Report) -> None:
+    """G14：全范围视觉审查与全面性覆盖（3c-5，仅当存在 全范围视觉审查台账.csv 时触发）。"""
+    vfile = project / "全范围视觉审查台账.csv"
+    if not vfile.is_file():
+        return
+    vrows, vcols = read_csv(vfile)
+    need = ["图号", "图名", "专业", "图纸类型", "视觉通道", "目视状态", "渲染方式",
+            "放大倍率", "视觉发现数", "已入视觉疑似清单", "视觉证据位置", "复核状态",
+            "覆盖判定", "备注"]
+    miss = [c for c in need if c not in vcols]
+    rep.add("G14", "视觉台账14列齐全", not miss, f"缺列 {miss}",
+            "对照 assets/全范围视觉审查台账-模板.csv 逐张登记，不得只挑疑似图纸")
+    if miss:
+        return
+    data = [r for r in vrows if (r.get("图号") or "").strip()
+            and not (r.get("图号") or "").strip().startswith("（示例）")]
+    sfile = project / "全范围视觉与覆盖度汇总.json"
+    rfile = project / "全范围视觉与覆盖度报告.md"
+    absent = [p.name for p in (sfile, rfile) if not p.is_file()]
+    rep.add("G14", "存在视觉台账须有覆盖度汇总与报告", not absent, f"缺 {absent}",
+            "重跑 python scripts/visual_coverage_audit.py --ledger 全范围视觉审查台账.csv --out-dir <目录>")
+    bad_enum = []
+    no_reason = []
+    for r in data:
+        if (r.get("目视状态") or "").strip() not in {"已目视", "未目视", "无法目视"}:
+            bad_enum.append(r.get("图号") or "空图号")
+        if (r.get("复核状态") or "").strip() not in {"已复核", "待复核", "不适用"}:
+            bad_enum.append(r.get("图号") or "空图号")
+        if (r.get("覆盖判定") or "").strip() not in {"已覆盖", "受限", "未覆盖"}:
+            bad_enum.append(r.get("图号") or "空图号")
+        if (r.get("目视状态") or "").strip() in {"未目视", "无法目视"} and not (r.get("备注") or "").strip():
+            no_reason.append(r.get("图号") or "空图号")
+    rep.add("G14", "视觉台账状态枚举合法", not bad_enum, f"非法行 {bad_enum[:6]}",
+            "目视状态=已目视/未目视/无法目视；复核状态=已复核/待复核/不适用；覆盖判定=已覆盖/受限/未覆盖")
+    rep.add("G14", "未目视/无法目视须写明原因", not no_reason, f"缺原因 {no_reason[:6]}",
+            "在备注列写明缺图、不可读或渲染失败原因并声明范围受限")
+    unseen = [r.get("图号") for r in data if (r.get("目视状态") or "").strip() == "未目视"]
+    rep.add("G14", "已收图无「未目视」遗留", not unseen, f"未目视 {unseen[:6]}",
+            "补做逐张目视，或改「无法目视」并写明原因")
+    # 视觉发现 → 视觉疑似清单对账
+    def nfind(r: dict) -> int:
+        m = re.search(r"\d+", (r.get("视觉发现数") or "").strip())
+        return int(m.group()) if m else 0
+
+    findings = sum(nfind(r) for r in data)
+    no_list = [r.get("图号") for r in data
+               if nfind(r) > 0 and (r.get("已入视觉疑似清单") or "").strip() != "是"]
+    rep.add("G14", "视觉发现须逐条登记视觉疑似清单", not no_list, f"未登记 {no_list[:6]}",
+            "按 assets/视觉疑似清单-模板.csv 逐行登记并回填复核结果")
+    sus = project / "视觉疑似清单.csv"
+    sus_rows = []
+    if sus.is_file():
+        sus_rows = [r for r in read_csv(sus)[0]
+                    if (r.get("图号") or "").strip()
+                    and not (r.get("图号") or "").strip().startswith("（示例）")]
+    if findings:
+        rep.add("G14", "视觉发现数与视觉疑似清单行数对账", len(sus_rows) >= findings,
+                f"发现 {findings} 处 / 疑似清单 {len(sus_rows)} 行",
+                "逐条登记视觉疑似清单，不得合并或漏记")
+    bad_fp = [i + 2 for i, r in enumerate(sus_rows)
+              if (r.get("复核结果") or "").strip() == "误报"
+              and (r.get("误报归因") or "").strip() not in {"预期补全", "符号误读", "计数误差", "位置指错"}]
+    rep.add("G14", "视觉疑似误报须填四类归因", not bad_fp, f"缺/非法归因行 {bad_fp[:6]}",
+            "误报归因=预期补全/符号误读/计数误差/位置指错")
+    # 汇总同源对账
+    if sfile.is_file():
+        try:
+            sj = json.loads(sfile.read_text(encoding="utf-8"))
+        except Exception as e:  # noqa: BLE001
+            sj = {}
+            rep.add("G14", "覆盖度汇总.json 可解析", False, str(e), "重跑 visual_coverage_audit.py")
+        vcnt = Counter((r.get("目视状态") or "").strip() for r in data)
+        same = (sj.get("视觉台账行数") == len(data)
+                and sj.get("视觉发现总数") == findings
+                and isinstance(sj.get("目视状态分布"), dict)
+                and all(int(sj["目视状态分布"].get(k, 0)) == vcnt.get(k, 0)
+                        for k in ("已目视", "未目视", "无法目视")))
+        rep.add("G14", "视觉台账与覆盖度汇总同源对账", same,
+                f"台账 {len(data)} 行 / 汇总 {sj.get('视觉台账行数')}；发现 {findings} / {sj.get('视觉发现总数')}",
+                "重跑 visual_coverage_audit.py；台账与汇总不得手改")
+        rate = sj.get("已收图目视覆盖率_pct")
+        rep.add("G14", "已收图视觉目视覆盖率100%（无法目视单列受限）", rate == 100.0,
+                f"实为 {rate}%", "逐张目视或改「无法目视」写明原因并声明审查范围受限")
+    # 回路覆盖率（若同时提供回路清单与计算明细）
+    circuits = project / "配电系统图-电箱回路清单.csv"
+    calcs = project / "配电箱深度审查-计算明细.csv"
+    if circuits.is_file() and calcs.is_file():
+        crows, _ = read_csv(circuits)
+        arows, _ = read_csv(calcs)
+        want = {(r.get("图号", ""), r.get("电箱编号", ""), r.get("回路编号", "")) for r in crows}
+        got = {(r.get("图号", ""), r.get("电箱编号", ""), r.get("回路编号", ""))
+               for r in arows if "（箱级）" not in (r.get("计算项", "") or "")}
+        rep.add("G14", "全面性M04：逐回路覆盖率100%", got == want,
+                f"清单 {len(want)} / 覆盖 {len(got)}", "重跑 panel_deep_audit.py；禁止抽查或删行")
+
+
 def check_plan_evidence(rows: list[dict], rep: Report) -> None:
     """G11：平面图元证据闸门（1.0.32）。
 
@@ -618,6 +785,8 @@ def audit(project: Path, full: bool = False) -> Report:
         rep.add("G8", "条文库存在以校验引用资格", False, f"未找到 {lib}", "恢复 强条条文库.csv")
 
     check_panel_gate(project, rep)
+    check_panel_deep_gate(project, rep)
+    check_visual_coverage_gate(project, rep)
     return rep
 
 
@@ -950,6 +1119,101 @@ def self_test() -> int:
         g12e = [x for x in r25.errors if x["gate"] == "G12" and "视觉粗数" in x["name"]]
         ok = bool(g12e)
         print(f"[{'PASS' if ok else 'FAIL'}] 负例·视觉粗数进台账被拦：{len(g12e)} 错误")
+        if not ok:
+            failures += 1
+        # G13：配电箱深度审查（3c-4；正例 / 缺汇总 / D级写违反强条+资料不足判确定错误）
+        g13_cols = ["问题编号", "问题等级", "图纸名称及编号", "配电箱编号", "回路编号",
+                    "原设计参数", "复核计算结果", "问题描述", "规范依据", "整改建议",
+                    "证据位置", "可信程度", "判断状态", "规则编号", "计算明细行号"]
+        g13_row = ["PD-0001", "B", "DQ-X-01 配电箱系统图", "AP1", "d1", "In=32A",
+                   "复算Ib=40A", "计算电流超过整定", "GB 50054-2011（条文号待核原书）",
+                   "调整整定", "图框14 (x=312,y=488)", "高", "确定错误", "C05", "3"]
+        g13_sum = {"问题总数": 1, "等级分布": {"A": 0, "B": 1, "C": 0, "D": 0},
+                   "判断状态分布": {"确定错误": 1, "疑似问题": 0, "资料不足": 0}}
+
+        def mk_g13(d: Path, row: list[str], with_sum: bool = True):
+            mk(d, p_h + p_ok, p_scope)
+            with (d / "配电箱深度审查-问题记录.csv").open("w", encoding="utf-8-sig", newline="") as fp:
+                w = csv.writer(fp); w.writerow(g13_cols); w.writerow(row)
+            (d / "配电箱深度审查-计算明细.csv").write_text(
+                "问题编号,图号,电箱编号,回路编号,计算项\nPD-0001,DQ-X-01,AP1,d1,C05 Ib≤In\n", encoding="utf-8")
+            (d / "配电箱深度审查报告.md").write_text("# 报告\n", encoding="utf-8")
+            if with_sum:
+                (d / "配电箱深度审查汇总.json").write_text(
+                    json.dumps(g13_sum, ensure_ascii=False), encoding="utf-8")
+
+        p26 = t / "g13_pos"; mk_g13(p26, g13_row)
+        r26 = audit(p26)
+        g13e = [x for x in r26.errors if x["gate"] == "G13"]
+        ok = not g13e
+        print(f"[{'PASS' if ok else 'FAIL'}] 正例·深度审查问题记录过G13：{len(g13e)} 错误")
+        if not ok:
+            for x in g13e:
+                print("   ", x["gate"], x["name"], x["detail"])
+            failures += 1
+        p27 = t / "g13_neg_sum"; mk_g13(p27, g13_row, with_sum=False)
+        r27 = audit(p27)
+        g13e = [x for x in r27.errors if x["gate"] == "G13" and "汇总/计算明细/报告" in x["name"]]
+        ok = bool(g13e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·缺深度审查汇总被拦：{len(g13e)} 错误")
+        if not ok:
+            failures += 1
+        bad_row = list(g13_row)
+        bad_row[1], bad_row[8], bad_row[12] = "D", "违反强条 GB 55024-2022", "确定错误"
+        p28 = t / "g13_neg_d"; mk_g13(p28, bad_row)
+        r28 = audit(p28)
+        g13e = [x for x in r28.errors if x["gate"] == "G13" and ("D级" in x["name"] or "资料不足" in x["name"])]
+        ok = len(g13e) >= 1
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·D级写违反强条被拦：{len(g13e)} 错误")
+        if not ok:
+            failures += 1
+        # G14：全范围视觉审查与全面性覆盖（3c-5；正例 / 缺汇总 / 有发现未入疑似 / 未目视）
+        g14_cols = ["图号", "图名", "专业", "图纸类型", "视觉通道", "目视状态", "渲染方式",
+                    "放大倍率", "视觉发现数", "已入视觉疑似清单", "视觉证据位置", "复核状态",
+                    "覆盖判定", "备注"]
+        g14_row = ["DQ-X-01", "低压配电系统图", "供配电", "系统图", "全页+高倍局部", "已目视",
+                   "clip", "3.5x", "1", "是", "图框14 (x=312,y=488)", "已复核", "已覆盖", "已放大复核"]
+        g14_sus_cols = "图号,区块,位置描述,疑似类型,依据图例项,视觉粗数,复核方式,复核结果,误报归因,复核说明,关联检查项ID"
+        g14_sus = "DQ-X-01,X-01-01,进线开关标注,标注不清,图例A01,1,回原图放大,成立,,已核实,PD-0001"
+        g14_sum = {"版本": "1.0.36", "视觉台账行数": 1, "视觉发现总数": 1,
+                   "目视状态分布": {"已目视": 1, "未目视": 0, "无法目视": 0},
+                   "已收图目视覆盖率_pct": 100.0}
+
+        def mk_g14(d: Path, row: list[str], with_sum: bool = True, with_sus: bool = True):
+            mk(d, p_h + p_ok, p_scope)
+            with (d / "全范围视觉审查台账.csv").open("w", encoding="utf-8-sig", newline="") as fp:
+                w = csv.writer(fp); w.writerow(g14_cols); w.writerow(row)
+            if with_sum:
+                (d / "全范围视觉与覆盖度汇总.json").write_text(
+                    json.dumps(g14_sum, ensure_ascii=False), encoding="utf-8")
+                (d / "全范围视觉与覆盖度报告.md").write_text("# 视觉覆盖报告\n", encoding="utf-8")
+            if with_sus:
+                (d / "视觉疑似清单.csv").write_text(
+                    f"{g14_sus_cols}\n{g14_sus}\n", encoding="utf-8-sig")
+
+        p29 = t / "g14_pos"; mk_g14(p29, g14_row)
+        r29 = audit(p29)
+        g14e = [x for x in r29.errors if x["gate"] == "G14"]
+        ok = not g14e
+        print(f"[{'PASS' if ok else 'FAIL'}] 正例·视觉台账过G14：{len(g14e)} 错误")
+        if not ok:
+            for x in g14e:
+                print("   ", x["gate"], x["name"], x["detail"])
+            failures += 1
+        p30 = t / "g14_neg_sum"; mk_g14(p30, g14_row, with_sum=False)
+        r30 = audit(p30)
+        g14e = [x for x in r30.errors if x["gate"] == "G14" and "汇总与报告" in x["name"]]
+        ok = bool(g14e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·缺视觉覆盖汇总被拦：{len(g14e)} 错误")
+        if not ok:
+            failures += 1
+        bad_v = list(g14_row)
+        bad_v[5], bad_v[8], bad_v[9], bad_v[13] = "未目视", "0", "否", ""
+        p31 = t / "g14_neg_unseen"; mk_g14(p31, bad_v)
+        r31 = audit(p31)
+        g14e = [x for x in r31.errors if x["gate"] == "G14" and ("未目视" in x["name"] or "原因" in x["name"])]
+        ok = len(g14e) >= 2
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·未目视且无原因被拦：{len(g14e)} 错误")
         if not ok:
             failures += 1
     print(f"自测结果：{'全部通过' if failures == 0 else str(failures) + ' 项失败'}")
