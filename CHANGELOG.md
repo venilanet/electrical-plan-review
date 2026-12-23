@@ -24,14 +24,17 @@
   `truncated=true` 视为无效输入须 `--limit 0` 重取；纯标准库，不引入 ODA/ezdxf/Ollama（`--self-test` 10 项）。
 - 接入：`verify_install.py` 必需文件＋冒烟自测；SKILL 3c-5 第 7 条；`references/全范围视觉审查与全面性覆盖.md` 第六节。
 
-### 解析后端建议版本：maiyulao-cad v12.1.0（AGPL-3.0，内部自用）
+### 解析后端升级：maiyulao-cad v11.5.0 → v12.1.0（AGPL-3.0，内部自用，2026-12-24 完成）
 
 - v11.6 起：`query` 同锚点实体保留绘制顺序（图例/说明表行序可信）；XREF 缺失与循环诊断；`--include-blocks`；
   天正 AC1018 内联字符串与给水管道/柱解码。
 - v11.7 起：天正 2007+ `TCH_DIMENSION2` 结构化测量解码；`measure --rooms/--symbols`。
-- v12.1 起：渲染多线程双引擎（实测大型图提速数倍，直接影响分幅/2200px/3.2× 高倍视觉流程）；MTEXT 原始 LF 修复；
-  图签新增 `图纸名称` 提取。
+- v12.1 起：渲染多线程双引擎；MTEXT 原始 LF 修复；图签新增 `图纸名称` 提取；`inspect` 新增 `excluded_outlier_clusters`。
+- **回归对照（沧江幸福里 3#电气、建筑电气施工图设计说明）**：`query --text "." --regex --limit 0` 3352 实体、
+  句柄集合与顺序、文本全量、`instances` 前 200 条深比较、render bbox/宽高（2200×1725、2200×895）**完全一致**；
+  渲染像素均值差 0.5～2.0/255（引擎细化，非缺字）。本机小图解析/渲染耗时与 11.5.0 接近，未复现大图提速。
 - 注意：v12 起许可证改为 AGPL-3.0-only（≤v11.7 为 MIT）；天正解码官方范围是管道/柱/尺寸，**电气天正符号未承诺**。
+- 旧版已备份为 `D:/skills/maiyulao-cad/bin/maiyulao-cad.exe.v11.5.0.bak`。
 
 ## 1.0.36 · 新增「全范围视觉审查与全面性覆盖」（3c-5）
 
