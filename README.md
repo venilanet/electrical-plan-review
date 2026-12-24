@@ -20,6 +20,7 @@
 | **全范围视觉审查与全面性覆盖** | 3c-5（1.0.36）：收到任何电气图纸即按视觉十二条 V01～V12 全范围目视（逐张图签/目录、转曲图 ≥3.2× 放大复核、系统图拓扑、箱系统图逐回路、平面布点、图例标注、线路敷设、接地保护、箱体安装、跨图纸五要素、疑似闭环、证据入意见）并逐张登记 14 列视觉台账；全面性八条 M01～M08 要求已收图目视覆盖 100%、9 专业全过、逐回路 100%、跨图纸全对照；双通道按 1.0.39 新口径（程序与视觉互相校验、一致成结论、冲突交人工裁决，视觉粗数不进台账）；`visual_coverage_audit.py` 输出覆盖度汇总与报告，G14 闸门 |
 | **文字漏检差集** | 3c-5 补充校验（1.0.37）：图元文字全量（`query --text "." --regex --limit 0`）× 目视记录的图面可见文字，规范化差集输出「图元有_图面未见 / 疑似缺字 / 部分匹配 / 图面有_图元无」线索清单；只提示放大复核，不得直接判 PASS/FAIL；`text_vision_diff.py`，纯标准库 |
 | **图纸注册与三源核对**（阶段 2，1.0.40）：逐图框登记唯一注册表（drawing_id/专业/图号/图名/文件名/来源文件/图框序号/坐标范围/版本日期/比例/设计阶段/图签字段/状态），核对「文件名↔图纸目录↔图签」；异常三态（确定异常/疑似异常/待人工，不新增六态枚举，疑似与待人工不得自动判 FAIL，不进正式意见单）；产出独立 Excel 四表（图纸注册表/目录核对表/图签核对表/异常清单）；`extract_titleblock.py` + `register_ledger.py`（`--self-test`、`bench`） |
+| **解析渲染标准化与证据三分离**（阶段 3，1.0.41）：`normalize_cad.py` 只封装 `maiyulao-cad` 输出统一 `parsed.json`（实体/文字/块实例属性/图层/图框/坐标单位/未知实体/OLE/失败清单，源文件 sha256 只读校验），`completeness_report.py` 出解析完整性报告（顶层实体 vs entity_rows、顶层文字实体 vs 展开文字片段、块实例顶层 vs 展开、未知实体记录层 vs 顶层分列不得混数；天正/XREF/字体/单位/失败逐项）；`render_std.py` 整图/分图框/区域重叠 15% 渲染，参数固化（color、max-px 2200）并输出 `render_meta.json` + `tiles_index`（render_id/图号/bbox/像素/源哈希可回溯）；`evidence_split.py` 证据三分离（程序事实 EV-P / 视觉事实 EV-V / 规范判断 EV-J 分表 + 证据索引），证据编号贯穿台账与意见单/依据明细 |
 | 平面图审查 | 强条证据类型（文字/平面图元/计算/混合）逐条标注 641+26；DWG 先做图纸数字化 5 步（图框逐框拆→图例说明→几何指纹映射→设备清单→计数口径对账）；设备身份=图例符号+标注字母双重匹配（属性A不作身份依据），识别等级四级拆分计数；**双通道校验（1.0.39 新口径）**——程序与视觉互相校验，一致可成结论（`来源通道`=双通道一致），冲突一律交人工裁决（`冲突待裁决`，裁决前不得 PASS/FAIL），每条结论标来源通道（G12 拦截），视觉疑似清单→比对→回填台账；平面类结论必须挂图号+坐标（G11），平面类五数单列、未覆盖>0 写「平面范围受限」；第三通道模板匹配 `plan_template_match.py`（实测判定失败，仅辅助）；火报平面已固化，其余专业平面未固化→计未覆盖 |
 | 图内自洽性 | 同一参数在设计说明、系统图、平面、图例、计算书之间是否打架；计算书明细与合计是否自洽 |
 | 转曲 PDF 读图 | CAD 出图常把文字转成曲线（无文字层），内置诊断 + 低倍整页 / 高倍局部渲染脚本 |
@@ -185,14 +186,14 @@ electrical-plan-review/
 │   ├── 意见归类.md / 意见措辞.md / 意见单规范.md
 │   ├── 旧规范禁用清单.md / 条文回链.md / 载流量核查.md / 强条清单接入.md
 │   └── data/                     规范主库 CSV + 641 条分级条文库 + 示例数据表 + 自备清单模板
-├── scripts/                      render_vector_pdf / build_opinion_xlsx / ingest_opinions / verify_install / consistency_check / search_local_spec(本地库检索) / build_scope / build_funnel / build_coverage_summary / build_checklist_sheets / build_review_checklist / project_audit / benchmark_eval / visual_coverage_audit / text_vision_diff(文字漏检差集) / extract_titleblock / register_ledger(图纸注册与三源核对)
+├── scripts/                      render_vector_pdf / build_opinion_xlsx / ingest_opinions / verify_install / consistency_check / search_local_spec(本地库检索) / build_scope / build_funnel / build_coverage_summary / build_checklist_sheets / build_review_checklist / project_audit / benchmark_eval / visual_coverage_audit / text_vision_diff(文字漏检差集) / extract_titleblock / register_ledger(图纸注册与三源核对) / normalize_cad / completeness_report(解析标准化与完整性) / render_std(渲染标准化) / evidence_split(证据三分离)
 ├── examples/                     合成示例（虚构项目）
 └── docs/                         架构重构任务书（唯一执行依据）+ 架构改造实施方案（现状盘点/阶段0回报/分阶段计划）
 ```
 
 ### 架构改造路线图（长期）
 
-本仓库正从「规范 + 清单 + 提示词」的 Skill，按双漏斗＋三引擎＋四层审查＋一本账＋一个评测体系逐步升级为电气智能审图系统。当前处于**阶段 2 完成待验收**状态（阶段 1 模块索引/总控瘦身/双通道回写已验收；阶段 2 图纸注册与目录/图名/图号/图签专项）：
+本仓库正从「规范 + 清单 + 提示词」的 Skill，按双漏斗＋三引擎＋四层审查＋一本账＋一个评测体系逐步升级为电气智能审图系统。当前处于**阶段 3 完成待验收**状态（阶段 1 模块索引/总控瘦身/双通道回写已验收；阶段 2 图纸注册与目录/图名/图号/图签专项已验收；阶段 3 解析输出标准化/渲染标准化/证据三分离）：
 
 - 任务书与实施方案见 `docs/`；阶段 0 的止血闸门与评测基线已落地（详见 CHANGELOG 1.0.17~1.0.21）。
 - 三处硬缺口待后续阶段：本地 165 本规范库原文检索接口（阶段 2，全文留用户本地、不进仓库）、DWG 原生解析（阶段 1/5，解析库选型须用户确认）、确定性规则引擎结构化（阶段 4）。

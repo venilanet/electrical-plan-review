@@ -1,5 +1,28 @@
 # 更新日志
 
+## 1.0.41 · 阶段 3：解析输出标准化 + 渲染标准化 + 证据三分离
+
+> 基线 1.0.40（`b7200a8`）；按《详细改造指令》第六节执行；**不换解析器**（只封装 `maiyulao-cad`），不改已定版口径、不新增状态枚举。
+
+### 解析输出标准化（shared/cad-parser）
+- `scripts/normalize_cad.py`：固定调用 `inspect --json --full --include-entities --include-occluded` + `measure --json` + `query --instances --json` 分页，输出统一 `parsed.json`（schema 1.0.0）：实体（顶层分类计数 + entity_rows 明细）、文字（顶层 TEXT+MTEXT 与展开文字片段分列）、块实例（顶层 INSERT 与展开实例含嵌套/属性分列）、图层、图框（inspect 启发式 + 注册表分列，禁止以 frame_count 代替注册表）、坐标系（WCS、bbox 负坐标合法）、单位（insunits + calibrated_scale + unit_confirmed）、未知实体（`probe.unknown_entities` 记录层 vs `entity_types.UNKNOWN` 顶层分列）、OLE、XREF、缺失 SHX 字体、天正疑似与解码范围、降级原因、失败清单；源文件解析前后 sha256 只读校验；单文件失败不阻断其它文件，逐条写入 `parsed_manifest.json.failures`。
+- `scripts/completeness_report.py`：输出 `解析完整性报告.csv/.md` 与 `解析完整性汇总.json`；报告第一节逐条写明计数口径（顶层实体/entity_rows/顶层文字实体/展开文字片段/块实例顶层/展开/未知两层/天正/XREF/字体/单位/失败，**不得混数**）；单位未由 INSUNITS 确认的逐文件标「单位未确认」，不得直接引用米制面积/长度。
+- 真实图纸（4 DWG）：解析成功 4/4、失败 0、顶层计数一致 4/4；顶层实体 3 142 / 1 495 / 20 048 / 9 934；展开文字片段 2 764 / 1 670 / 22 702 / 6 424；块实例顶层与展开（3#电气 574 vs 2 153；T23 4 667 vs 23 659，含属性 12 114）；未知实体 T23 记录层 34 / 顶层 1；SHX 缺失合计 77、XREF 缺失 0、OLE 36 条（未提取 4）；单位确认 1/4（仅 3#电气 毫米，另 3 个 INSUNITS=0）。
+
+### 渲染标准化（shared/render-engine）
+- `scripts/render_std.py`：整图 / 分图框（图框取 drawing-registry 注册表，缺注册表回退 inspect 并告警）/ 区域重叠分幅（默认 overlap 15%）；参数固化 `theme=color`、`max_px=2200`、`max_kb=2000`、`format=jpg` 并写入 `render_meta.json.params`；每条渲染记录 `render_id`（`RD-<源哈希8>-<O|F|R>-<序号>`）、drawing_id/图号/图框序号/CAD 世界 bbox/像素/图片 sha256/源哈希到 `tiles_index.csv/.json`，可按 bbox 重渲染回溯；重复运行按文件+类型+图框号替换不堆重复；原文件只读校验。
+- 真实图纸：渲染 106 项 = 整图 4 + 分图框 98（21 + 77，与注册表图框数一致）+ 区域分幅 4（DS-T05 bbox 2×2、重叠 15%）；失败 0；索引 106 条与图片文件/哈希逐条一致（0 失配）；产物 56 MB 留本地，不入库。
+
+### 证据三分离与证据编号（shared/evidence-engine）
+- `scripts/evidence_split.py`：程序事实 `EV-P-…` / 视觉事实 `EV-V-…` / 规范判断 `EV-J-…` 三表分离（模板 `assets/证据-程序事实-模板.csv`、`证据-视觉事实-模板.csv`、`证据-规范判断-模板.csv`、`证据索引-模板.csv`）+ 自动生成 `证据索引.csv`；`check` 拦截：混表、编号格式/前缀/重复、缺回溯必填（程序事实：源哈希 64 hex + 来源命令 + 事实描述；视觉事实：渲染编号 + 裁切图 + 像素 + 观察描述，约数须标「是」；规范判断：检查项ID + 规范号 + 引用资格 + 判断结果）、台账引用未登记编号、来源通道与证据类型不匹配（程序→P，视觉→V，双通道一致/冲突待裁决→P+V）、规范判断编号未出现在意见单/依据明细；`init` 建目录，`--self-test` 正例 1 + 负例 5。
+- `assets/审查执行台账-模板.csv` 追加可选列 `证据编号`；`references/审查执行台账.md` 新增 §2.2 证据三分离与证据编号；`references/图元级核查接口说明.md` 新增 §五 解析输出标准化、§六 渲染标准化与可回溯。
+- 真实样例（阶段 2 异常转证据）：项目A 程序事实 2（EV-P-DS-T05-001 / EV-P-DS-T06-001）＋视觉事实 1（EV-V-DS-T05-001，渲染编号 `RD-4de9689f-R-02`，放大裁切图右图签栏可见图名「消防应急照明和疏散指示系统设计技术要求」、图号 DS-T05、日期 2026.12，待人工复核）；项目B 程序事实 2（无可识别图号，编号用 NA，逐文件登记目录页缺失）；规范判断本次无新审图，0 条（不编规范依据），由自测夹具覆盖；两项目 check 错误 0。
+
+### 文档与回归
+- 回写：`SKILL.md`（模块调度表、第 3 步 0/6/7、第 9 步 7 出单前证据校验）、三份模块 README（cad-parser / render-engine / evidence-engine 标「阶段 3 已落地」并记实测数）、`modules/README.md`、`README.md`（能力行/脚本树/状态改「阶段 3 完成待验收」）、`references/00-导航.md`、`references/图元级核查接口说明.md`、`references/审查执行台账.md`。
+- `scripts/consistency_check.py` 新增 U 组 9 项（脚本与模板齐全、schema 与只读校验、计数口径、渲染参数与回溯、证据三分离、SKILL 接入、模块 README、接口说明/台账/模板回写、README 登记）；`scripts/verify_install.py` 必交文件 123→131；`.github/workflows/ci.yml` 新增 `5a2. 解析/渲染/证据三分离自测（阶段 3）`。
+- 本地回归：consistency **119/119**（退出码 0）、consistency --self-test、project_audit --self-test、register_ledger --self-test、normalize_cad / completeness_report / render_std / evidence_split 自测全过、verify_install 18/18（131 文件）。Actions 结果见阶段 3 回报。
+
 ## 1.0.40 · 阶段 2：图纸目录/图名/图号/图签专项 + 拍板回写
 
 > 基线 1.0.39（`6caf918`）；按 2026-12-24 验收批复（三个拍板）与《详细改造指令》第五节执行。

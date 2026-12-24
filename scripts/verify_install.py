@@ -83,6 +83,11 @@ REQUIRED_FILES = [
     "scripts/extract_titleblock.py", "scripts/register_ledger.py",
     "assets/图纸注册表-模板.csv", "assets/目录核对表-模板.csv",
     "assets/图签核对表-模板.csv", "assets/图纸异常清单-模板.csv",
+    # 1.0.41 阶段 3 解析输出标准化 / 渲染标准化 / 证据三分离
+    "scripts/normalize_cad.py", "scripts/completeness_report.py",
+    "scripts/render_std.py", "scripts/evidence_split.py",
+    "assets/证据-程序事实-模板.csv", "assets/证据-视觉事实-模板.csv",
+    "assets/证据-规范判断-模板.csv", "assets/证据索引-模板.csv",
     # 1.0.39 模块索引（逻辑分离，14 份模块说明）+ 双通道冲突清单模板
     "modules/README.md",
     "modules/drawing-register/README.md",

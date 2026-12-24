@@ -31,6 +31,7 @@ maiyulao-cad（本机已装）；可选 PyMuPDF 仅用于 PDF 兜底诊断（`re
 - 完整性报告列出未知实体/OLE/缺失 XREF/字体缺失
 
 ## 现有文件归属
-- `references/图元级核查接口说明.md`
+- `references/图元级核查接口说明.md`（§五 解析输出标准化 schema 与调用）
 - `scripts/verify_install.py`（环境自检部分由 tests 维护）
-- 阶段 3 新增：`normalize.py`、`completeness_report.py`、夹具样例
+- **阶段 3 已落地（1.0.41）**：`scripts/normalize_cad.py`（统一 `parsed.json` schema 1.0.0，固定 `inspect --json --full --include-entities --include-occluded` + `measure --json` + `query --instances --json` 分页；源文件 sha256 前后只读校验；失败逐文件登记 `parsed_manifest.json`；`--self-test`）与 `scripts/completeness_report.py`（计数口径 + 天正/XREF/字体/单位/OLE/失败清单，`--self-test`）；夹具为脚本内置合成样本。
+- 阶段 3 实测（2026-12-24，4 DWG）：`parsed.json` 顶层实体 3 142 / 1 495 / 20 048 / 9 934（计数一致 4/4，失败 0）；顶层文字实体（TEXT+MTEXT）与展开文字片段分列（如 T23：5 941 vs 22 702）；块实例顶层 vs 展开（T23：4 667 vs 23 659，含属性 12 114）；未知实体两层口径分列（T23：记录层 34 / 顶层 1）；SHX 字体缺失合计 77 个、XREF 缺失 0、OLE 记录 36 条（未提取 4）；单位仅 3#电气 由 INSUNITS 确认毫米，另 3 个文件 INSUNITS=0（Unitless，单位未确认）。图框数仍以注册表为准（T23 inspect 1 框 / 注册表 67 框）。

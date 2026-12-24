@@ -32,4 +32,4 @@ maiyulao-cad `render --bbox/--split-frames`；PyMuPDF（`render_vector_pdf.py`�
 ## 现有文件归属
 - `scripts/render_vector_pdf.py`
 - 0.6 数字化前置的渲染参数（见根 SKILL 与 `references/平面图审查.md`）
-- 阶段 3 新增：`render_dwg.py` 包装、`tiles_index` 生成
+- **阶段 3 已落地（1.0.41）**：`scripts/render_std.py`（整图 / 分图框 / 区域分幅，默认参数固化 `theme=color`、`max_px=2200`、`max_kb=2000`、`overlap=0.15`；图框取 drawing-registry 注册表，缺注册表回退 inspect 并告警；输出 `render_meta.json` 与 `tiles_index.csv/.json`，字段含 render_id / 图号 / drawing_id / bbox / 像素 / 图片 sha256 / 源哈希；`--dry-run` 计划与 `--self-test`）。原计划的 `render_dwg.py` 由本脚本承担，不再另建。

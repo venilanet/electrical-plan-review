@@ -44,6 +44,13 @@ jobs:
       - name: 5a. 图纸注册与三源核对自测（阶段 2）
         run: python scripts/register_ledger.py --self-test
 
+      - name: 5a2. 解析/渲染/证据三分离自测（阶段 3）
+        run: |
+          python scripts/normalize_cad.py --self-test
+          python scripts/completeness_report.py --self-test
+          python scripts/render_std.py --self-test
+          python scripts/evidence_split.py --self-test
+
       - name: 5b. 规范清单覆盖率（防遗漏）
         run: python scripts/check_spec_coverage.py
 

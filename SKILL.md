@@ -37,11 +37,11 @@ agent_created: true
 | --- | --- | --- |
 | drawing-register | 收到任何图纸文件 | 图框/图签/目录三源核对，图纸注册表 |
 | standards-engine | 生成适用清单、核条文/证据类型 | `build_scope.py`、`tag_evidence_type.py`、`check_spec_coverage.py` |
-| cad-parser / render-engine | 需要解析或看图/裁切/渲染 | `maiyulao-cad`、`render_vector_pdf.py` |
+| cad-parser / render-engine | 需要解析或看图/裁切/渲染 | `maiyulao-cad`、`normalize_cad.py`、`completeness_report.py`、`render_std.py`、`render_vector_pdf.py` |
 | drawing-coordination | 收到平面图、需跨专业/跨图纸关联 | 0.6 数字化脚本链、对撞表 |
 | electrical-specialty | 9 专业逐组过强条、正推/反查/补充资料 | 见 `references/专业分类与强条审查.md` |
 | panel-deep-audit | 收到配电箱系统图（3c-2/3c-4 必做） | `extract_panel_circuits.py`、`check_panel_circuits.py`、`extract_panel_registry.py`、`check_panel_registry.py`、`panel_deep_audit.py` |
-| evidence-engine | 台账、双通道、覆盖五数、G0~G14 | `project_audit.py`、`build_coverage_summary.py`、`visual_coverage_audit.py` |
+| evidence-engine | 台账、双通道、覆盖五数、证据三分离、G0~G14 | `project_audit.py`、`evidence_split.py`、`build_coverage_summary.py`、`visual_coverage_audit.py` |
 | report-engine | 归类/措辞/意见单/xlsx/人工核查清单 | `build_checklist_sheets.py`、`build_review_checklist.py`、`build_opinion_xlsx.py` |
 | calculation-engine / project-data | 数值复算、数据模型 | 见各共享模块 README |
 | tests | 回归与验收 | `consistency_check.py`、`project_audit.py --self-test`、`benchmark_eval.py` |
@@ -56,13 +56,14 @@ agent_created: true
 
 ### 3. 数字化前置（0.6 图纸数字化前置）
 收到 DWG/平面图必做，任一步失败或行数异常 → 停下报错，不得用文字提取冒充平面审查：
-1. 图框逐框拆 `plan_sheets.py` → `01-图框清单.csv`（不许报 `frame_count`）
+0. 解析输出标准化（1.0.41）：`scripts/normalize_cad.py build --manifest ... --out ...` → `<stem>.parsed.json`（实体/文字/块实例属性/图层/图框/坐标与单位/未知实体/OLE/失败清单；源文件 sha256 前后只读校验；不换解析器、只封装 `maiyulao-cad`）；`scripts/completeness_report.py --dir ... --out ...` 出解析完整性报告——顶层实体、entity_rows、顶层文字实体（TEXT+MTEXT）、展开文字片段、块实例顶层/展开、未知实体记录层/顶层、天正/XREF/字体/单位逐项分列，**不得混数**。
+1. 图框逐框拆 `plan_sheets.py` → `01-图框清单.csv`（不许报 `frame_count`；图框数一律以注册表为准）
 2. 提取图例说明 `plan_legend.py` → `02-图例清单-原始.csv`（**设备身份以图纸图例说明为唯一依据**）
 3. 几何指纹图例映射 `plan_mapping.py` → 四级识别（指纹确定/模板确定/待确认/未识别；属性A只作辅助不作身份）
 4. 设备清单与间距 `plan_devices.py` → `03-设备清单.csv`、`04-间距计算-明细.csv`（回路只认属性编号，无编号报「无编号」）
 5. 计数口径对账 `plan_counts.py` → `01-计数口径对账.json`（子集不得大于全集）
-6. 视觉通道：图例校准 → 分幅渲染（**重叠 15%、`--theme color --max-px 2200`**）→ 逐块目视 → `视觉疑似清单.csv` → 与程序结果比对 → 回填台账 `来源通道`
-7. 台账带出 `证据类型`、`识别等级`、`坐标`、`来源通道`
+6. 视觉通道：图例校准 → 分幅渲染（**重叠 15%、`--theme color --max-px 2200`**，统一用 `scripts/render_std.py`，产物带 `render_meta.json` 与 `tiles_index.csv/.json`：render_id/图号/drawing_id/bbox/像素/参数/源哈希，可回溯重渲染）→ 逐块目视 → `视觉疑似清单.csv` → 与程序结果比对 → 回填台账 `来源通道`
+7. 台账带出 `证据类型`、`识别等级`、`坐标`、`来源通道`、`证据编号`；证据三分离：程序事实（EV-P-…）/ 视觉事实（EV-V-…）/ 规范判断（EV-J-…）分表登记（`scripts/evidence_split.py init/check`，模板 `assets/证据-程序事实-模板.csv`、`assets/证据-视觉事实-模板.csv`、`assets/证据-规范判断-模板.csv`、`assets/证据索引-模板.csv`），**证据编号贯穿台账与意见单/依据明细**
 
 ### 4. 分专业审查（含平面）
 并行执行，命中项合并去重：
@@ -100,7 +101,7 @@ agent_created: true
 - **5 归类**：按 `意见归类.md` 四段门槛与存疑决策表；四段无意见统一 `1 | 无`，未完成不得写「无」。
 - **5b 证据定位**（一/二段每条意见必填，写进依据明细）7 字段：①图纸名称或图号 ②页码 ③图面区域或定位描述 ④**图纸实际识别内容**（逐字写图上标注，看不清写「无法识别，须放大复核」）⑤对照要求或规范内容 ⑥判断结果及证据说明 ⑦是否需要人工复核；缺 1/4/5/6 任一项不得写成确定性违规。格式见 `examples/示例-依据明细.md` 第七节。
 - **6 生成意见**：简写型 `图号：<图号>　<一句结论>［，<规范号 x.x.x 条>］［，请<整改动作>］`；四列四段版式照 `assets/意见单模板-B.md`，段名不改、四段各自编号、专业不写进正文、推导/覆盖矩阵不进正文。
-- **7 出单顺序**：`build_checklist_sheets.py`（台账同源逐条核查表）→ `build_review_checklist.py`（人工核查清单）→ `build_opinion_xlsx.py --force --checklist-json <清单> --coverage-json <覆盖四数>`；xlsx 回读逐格比对源 md。
+- **7 出单顺序**：`build_checklist_sheets.py`（台账同源逐条核查表）→ `build_review_checklist.py`（人工核查清单）→ `build_opinion_xlsx.py --force --checklist-json <清单> --coverage-json <覆盖四数>`；xlsx 回读逐格比对源 md。出单前跑 `scripts/evidence_split.py check --dir <证据目录> --ledger 审查执行台账.csv --opinion <意见单/依据明细>`，证据编号须贯穿（程序事实/视觉事实/规范判断分表，不混表；来源通道与证据类型匹配；规范判断编号须出现在意见单/依据明细）。
 
 ### 10. 质量闸门
 | 闸门 | 校验内容 |

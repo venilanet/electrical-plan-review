@@ -38,7 +38,8 @@ project-data、standards-engine、calculation-engine（数值比对口径）
 
 ## 现有文件归属
 - `scripts/project_audit.py`（G0~G14）、`build_coverage_summary.py`、`visual_coverage_audit.py`、`text_vision_diff.py`、`baseline_probe.py`
-- `references/审查执行台账.md`（与 project-data 共用字段模型）、`全范围视觉审查与全面性覆盖.md`、`图元级核查接口说明.md`
+- `references/审查执行台账.md`（与 project-data 共用字段模型，§2.2 证据三分离与证据编号）、`全范围视觉审查与全面性覆盖.md`、`图元级核查接口说明.md`
 - `references/视觉审查清单.md`、`references/意见归类.md`（状态枚举/存疑映射）
-- `assets/审查执行台账-模板.csv`、`全范围视觉审查台账-模板.csv`、`视觉疑似清单-模板.csv`、`适用检查项清单-模板.csv`
-- 阶段 3/4 新增：`dual_channel_diff.py`、冲突清单 schema、证据 ID 规则、G 表总表
+- `assets/审查执行台账-模板.csv`（1.0.41 追加 `证据编号` 列）、`全范围视觉审查台账-模板.csv`、`视觉疑似清单-模板.csv`、`适用检查项清单-模板.csv`、`双通道冲突清单-模板.csv`
+- **阶段 3 已落地（1.0.41）**：`scripts/evidence_split.py`（证据三分离：程序事实 `EV-P-…` / 视觉事实 `EV-V-…` / 规范判断 `EV-J-…` 分表 + `证据索引.csv`；`check` 校验混表、编号格式与唯一、必填回溯字段、台账来源通道↔证据类型匹配、意见单/依据明细编号贯穿；`--self-test`）与模板 `assets/证据-程序事实-模板.csv`、`证据-视觉事实-模板.csv`、`证据-规范判断-模板.csv`、`证据索引-模板.csv`。
+- 阶段 4 计划：`dual_channel_diff.py`、冲突清单 schema、G 表总表（未建）。

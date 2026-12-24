@@ -980,6 +980,67 @@ def check_drawing_register_layer(root: Path, rep: Report) -> None:
             loc="README.md + modules/README.md", fix="补阶段 2 能力与文件归属")
 
 
+def check_normalization_layer(root: Path, rep: Report) -> None:
+    """1.0.41：阶段 3 解析标准化 / 渲染标准化 / 证据三分离。"""
+    files = [
+        "scripts/normalize_cad.py", "scripts/completeness_report.py",
+        "scripts/render_std.py", "scripts/evidence_split.py",
+        "assets/证据-程序事实-模板.csv", "assets/证据-视觉事实-模板.csv",
+        "assets/证据-规范判断-模板.csv", "assets/证据索引-模板.csv",
+    ]
+    miss = [f for f in files if not (root / f).is_file()]
+    rep.add("U", "阶段 3 解析/渲染/证据三分离脚本与证据模板齐全", not miss, f"缺 {miss[:4]}",
+            loc="scripts/ + assets/", fix="恢复 normalize_cad / completeness_report / render_std / evidence_split 与四张证据模板")
+    nz = (root / "scripts/normalize_cad.py").read_text(encoding="utf-8")
+    rep.add("U", "解析标准化统一 schema 与只读校验实现完整",
+            all(k in nz for k in ("SCHEMA_VERSION", "sha256", "readonly_ok", "--full", "--include-entities",
+                                  "include-occluded", "parsed_manifest.json", "failures"))
+            and all(k in nz for k in ("entities", "texts", "blocks", "layers", "frames", "units",
+                                      "coordinate_system", "unknown", "ole", "xrefs")),
+            loc="scripts/normalize_cad.py", fix="统一 parsed.json 需含实体/文字/块实例属性/图层/图框/坐标单位/未知/OLE/失败清单")
+    cp = (root / "scripts/completeness_report.py").read_text(encoding="utf-8")
+    rep.add("U", "解析完整性报告写清计数口径（顶层实体/展开文字片段/未知两层不得混数）",
+            all(k in cp for k in ("不得混数", "entity_rows", "texts_total", "top_level_text_entity_count",
+                                  "unknown_entities", "missing_shx_fonts", "calibrated_scale",
+                                  "电气天正符号未承诺", "失败清单")),
+            loc="scripts/completeness_report.py", fix="口径逐条写明：实体/文字/块实例/未知/XREF/字体/单位/失败")
+    rs = (root / "scripts/render_std.py").read_text(encoding="utf-8")
+    rep.add("U", "渲染参数固化且产物可回溯（render_meta + tiles_index + 源哈希）",
+            all(k in rs for k in ("2200", "color", "0.15", "tiles_index", "render_meta",
+                                  "source_sha256", "image_sha256", "render_id", "bbox"))
+            and "--bbox" in rs,
+            loc="scripts/render_std.py", fix="固定 color/max-px 2200/重叠 15%，记录 bbox/像素/源哈希")
+    ev = (root / "scripts/evidence_split.py").read_text(encoding="utf-8")
+    rep.add("U", "证据三分离与编号规则实现（EV-P/V/J 分表、禁混表、贯穿校验）",
+            all(k in ev for k in ("EV-P", "EV-V", "EV-J", "程序事实", "视觉事实", "规范判断",
+                                  "FORBIDDEN", "来源通道", "关联意见编号", "--self-test")),
+            loc="scripts/evidence_split.py", fix="三表分离 + 编号格式/唯一 + 台账与意见单贯穿校验")
+    sk = (root / "SKILL.md").read_text(encoding="utf-8")
+    rep.add("U", "SKILL 第 3 步接入解析/渲染标准化与证据三分离，第 9 步出单前证据校验",
+            all(k in sk for k in ("normalize_cad.py", "completeness_report.py", "render_std.py",
+                                  "evidence_split.py", "证据编号", "不换解析器"))
+            , loc="SKILL.md", fix="第 3 步 0/6/7 与第 9 步 7 出单顺序接入阶段 3 脚本")
+    mods = ""
+    for m in ("modules/shared/cad-parser/README.md", "modules/shared/render-engine/README.md",
+              "modules/shared/evidence-engine/README.md"):
+        mods += (root / m).read_text(encoding="utf-8")
+    rep.add("U", "三份模块 README 标注阶段 3 已落地",
+            all(k in mods for k in ("阶段 3 已落地", "normalize_cad.py", "render_std.py", "evidence_split.py")),
+            loc="modules/shared/", fix="cad-parser/render-engine/evidence-engine README 回写阶段 3 落地")
+    ref_if = (root / "references/图元级核查接口说明.md").read_text(encoding="utf-8")
+    lg = (root / "references/审查执行台账.md").read_text(encoding="utf-8")
+    tpl = (root / "assets/审查执行台账-模板.csv").read_text(encoding="utf-8-sig")
+    rep.add("U", "接口说明 §五/§六、台账 §2.2 与台账模板证据编号列已回写",
+            all(k in ref_if for k in ("解析输出标准化", "渲染标准化", "tiles_index", "不得混数"))
+            and all(k in lg for k in ("证据三分离与证据编号", "EV-P", "EV-V", "EV-J", "证据编号"))
+            and "证据编号" in tpl.splitlines()[0],
+            loc="references/ + assets/", fix="回写 §五/§六、§2.2 与台账模板证据编号列")
+    rm = (root / "README.md").read_text(encoding="utf-8")
+    rep.add("U", "README 登记阶段 3 能力与脚本",
+            "解析渲染标准化与证据三分离" in rm and "normalize_cad" in rm and "evidence_split" in rm,
+            loc="README.md", fix="补阶段 3 能力行与脚本清单")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="P0 一致性自检（纯标准库）")
     ap.add_argument("--root", default=str(ROOT), help="技能包根目录")
@@ -1025,6 +1086,7 @@ def main() -> int:
     check_plan_layer(root, rep)
     check_modules_layer(root, rep)
     check_drawing_register_layer(root, rep)
+    check_normalization_layer(root, rep)
     dates_results = check_f(root, rep, dates)
 
     if args.json:
