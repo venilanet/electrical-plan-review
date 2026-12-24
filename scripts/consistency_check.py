@@ -975,21 +975,23 @@ def check_atse_frame_layer(root: Path, rep: Report) -> None:
             rows[parts[0].strip()] = parts[1].strip()
     rep.add("AE", "壳架—额定电流对照表 7 档与使用者2026-12-25核定一致",
             rows == expected, loc="references/data/ATSE-壳架额定电流对照.csv")
-    rep.add("AE", "AT06 壳架电流匹配 + 不把壳架号当Ie + fmt整数档位修复",
+    rep.add("AE", "AT06 壳架匹配 + 未标壳架默认Ie + fmt整数档位修复",
             all(k in atse for k in ('"AT06": "壳架—额定电流匹配', "FRAME_TABLE_PATH",
-                                    "单数字{v:g}A命中壳架集合，不默认当Ie", "不以壳架号代替Ie",
+                                    "图未标壳架，单数字{v:g}A按额定电流Ie采纳", "不以壳架号代替Ie",
                                     "壳架{frame}可选额定电流仅", "if nd == 0:  # 整数档位",
-                                    "例11 壳架100/63成对写法不把壳架当Ie", "例12 壳架100配Ie100判FAIL",
-                                    "例13 壳架250电流档位校验", "例14 仅壳架号不默认当Ie")),
+                                    "例11 壳架100/63成对写法不把壳架当Ie", "例12 明确壳架100配Ie100判FAIL",
+                                    "例13 壳架250电流档位校验", "例14 未标壳架单数字默认Ie",
+                                    "例15 未标壳架但Ie不在全表判FAIL")),
             loc="scripts/atse_selection_check.py")
     rep.add("AE", "AT06 文档/CI/CHANGELOG 同步",
             all(k in rd("references/配电箱深度审查/06-ATSE选型检查.md")
-                for k in ("AT06", "壳架—额定电流对照表", "每箱 6 行", "十八组断言"))
+                for k in ("AT06", "壳架—额定电流对照表", "每箱 6 行", "十九组断言",
+                          "图没标壳架，就默认为是整定电流"))
             and "AT06" in rd("references/配电箱深度审查/01-审查规则.md")
-            and "AT01~AT06" in rd("SKILL.md") and "ATSE 壳架—额定电流匹配（1.0.57）" in rd("README.md")
-            and "## 1.0.57" in rd("CHANGELOG.md")
-            and "1.0.57 十八组" in rd(".github/workflows/ci.yml")
-            and "ATSE 壳架—额定电流对照（1.0.57）" in rd("references/data/README.md"),
+            and "AT01~AT06" in rd("SKILL.md") and "ATSE 壳架—额定电流匹配（1.0.57 / 1.0.58）" in rd("README.md")
+            and "## 1.0.58" in rd("CHANGELOG.md") and "## 1.0.57" in rd("CHANGELOG.md")
+            and "1.0.58 十九组" in rd(".github/workflows/ci.yml")
+            and "图没标壳架，就默认为是整定电流" in rd("references/data/README.md"),
             loc="SKILL.md + README.md + CHANGELOG.md + ci.yml + 06-ATSE选型检查.md + data/README.md")
 
 
