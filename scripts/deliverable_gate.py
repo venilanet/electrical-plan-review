@@ -93,6 +93,7 @@ def emit_01(project: Path, frames: Path | list[Path]) -> dict:
             "目录图号": "",
             "目录图名": "",
             "目录图纸大小": "",
+            "目录版次": "",
             "对应drawing_id": f"F{i:03d}",
             "图签图号": no,
             "图签图名": name,
@@ -108,9 +109,12 @@ def emit_01(project: Path, frames: Path | list[Path]) -> dict:
             "图名": name,
             "图号来源": "图框清单（真实图号）",
             "图名来源": "图框清单（真实图名）",
-            "工程名称": "", "子项名称": "", "建设单位": "", "设计阶段": "",
-            "日期": "", "比例": "", "设计": "", "校对": "", "审核/审定": "",
-            "专业负责人": "", "项目负责人": "", "设计号": "",
+            "建设单位": "", "工程名称": "", "子项名称": "", "设计号": "",
+            "子项号": "", "版次": "", "设计阶段": "", "日期": "", "比例": "",
+            "签字状态_审定": "待人工核", "签字状态_审核": "待人工核",
+            "签字状态_项目负责人": "待人工核", "签字状态_专业负责人": "待人工核",
+            "签字状态_校审": "待人工核", "签字状态_设计": "待人工核",
+            "注册执业章": "待人工核", "模板类型": "待人工核", "字段抽取率": "",
             "文件名图号": (r.get("文件名") or "").strip() and "" or "",
             "文件名核对": "待人工核（图签字段须目视核对）",
             "目录核对": "待人工核（缺目录页）",
@@ -221,13 +225,22 @@ def emit_model(project: Path, ledger: list[dict], conflicts: list[dict]) -> list
 
 def _check_01(project: Path) -> tuple[list[str], list[str]]:
     errs, info = [], []
-    for name in ("目录核对表.csv", "图签核对表.csv"):
+    # 核心列取新旧模板交集（不含人名），保证 1.0.52 脱敏模板与旧产物均可通过 G15
+    core = {
+        "目录核对表.csv": ["目录页文件", "目录框序号", "目录序号", "目录图号", "目录图名",
+                           "目录图纸大小", "对应drawing_id", "图签图号", "图签图名",
+                           "核对结果", "异常编号", "备注"],
+        "图签核对表.csv": ["drawing_id", "文件名", "图框序号", "图号", "图名",
+                           "图号来源", "图名来源", "工程名称", "子项名称", "建设单位",
+                           "设计阶段", "日期", "比例", "设计号", "文件名图号", "文件名核对",
+                           "目录核对", "图签字段完整度", "核对结论"],
+    }
+    for name, need in core.items():
         p = project / name
         if not p.is_file():
             errs.append(f"G15 缺 01 成果：{name}")
             continue
         rows = load_csv(p)
-        need = template_fields("目录核对表-模板.csv" if "目录" in name else "图签核对表-模板.csv")
         miss = [c for c in need if c not in (rows[0].keys() if rows else [])]
         if not rows or miss:
             errs.append(f"G15 {name} 为空或缺列 {miss}")

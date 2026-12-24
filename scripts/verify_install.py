@@ -81,6 +81,7 @@ REQUIRED_FILES = [
     # 1.0.37 文字漏检差集（图元文字 × 视觉文字，3c-5 补充校验）
     "scripts/text_vision_diff.py",
     "scripts/extract_titleblock.py", "scripts/register_ledger.py",
+    "scripts/titleblock_injection_test.py",
     "assets/图纸注册表-模板.csv", "assets/目录核对表-模板.csv",
     "assets/图签核对表-模板.csv", "assets/图纸异常清单-模板.csv",
     # 1.0.41 阶段 3 解析输出标准化 / 渲染标准化 / 证据三分离
@@ -367,6 +368,8 @@ def smoke() -> dict[str, bool | None]:
                                 ("回路候选查表校核自测", "audit_circuits_grid.py", "--self-test"),
                                 ("逐图平面清点自测", "plan_sheet_inventory.py", "--self-test"),
                                 ("范围受限台账初始化自测", "init_ledger_from_scope.py", "--self-test"),
+                                ("图签字段补全抽取自测", "extract_titleblock.py", "--self-test"),
+                                ("图签五项核对注入自测", "titleblock_injection_test.py", "--self-test"),
                                 ("金标case-02未锁定闸门", "benchmark_eval.py", "--case benchmark/case-02-配电箱金标"),
                                 ("证据类型标注校验", "tag_evidence_type.py", "--check")]:
             r3 = subprocess.run(

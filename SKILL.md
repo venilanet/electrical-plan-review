@@ -49,7 +49,7 @@ agent_created: true
 ## 四、统一工作流（顺序写死，不得跳步；每步都有落盘产物）
 
 ### 1. 图纸注册
-图框逐框拆（不报 `frame_count`）→ `scripts/extract_titleblock.py` 抽图签字段 → `scripts/register_ledger.py build --manifest ... --out ...` 建图纸注册表（drawing_id/专业/图号/图名/来源文件/图框序号/坐标范围/版本日期/比例/阶段/图签字段/状态）并核对「文件名↔图纸目录↔图签」，产出目录核对表/图签核对表/异常清单与 `图纸目录图签四表.xlsx`（独立检查表，不进正式意见单；异常三态：确定异常/疑似异常/待人工，疑似与待人工不得自动判 FAIL）。产出决定后续所有模块的图纸身份唯一来源（`modules/drawing-register/README.md`）。
+图框逐框拆（不报 `frame_count`）→ `scripts/extract_titleblock.py --texts ... --instances ... --frames ...` 抽完整图签字段（建设单位/工程名称/子项名称/图名；设计号 PR No/子项号 SU No/图号 DR No/版次 REV/设计阶段 DR ST/日期 DATE；六栏签字状态、注册/执业章、版本记录表逐行登记；逐字段标来源：块属性/带标签模板/无标签模板/图框清单锚定，抽不到留空不猜；**签字人名只存本地注册表，gist/对外回报脱敏不出现人名**）→ `scripts/register_ledger.py build --manifest ... --out ...` 建图纸注册表并核对「文件名↔图纸目录↔图签」，叠加五项扩展核对（全套图签一致性、版次与版本记录表/目录版次比对、签字栏完整性、日期合理性、设计阶段与图纸内容匹配），产出目录核对表/脱敏图签核对表/版本记录表/异常清单与 `图纸目录图签四表.xlsx`（独立检查表，异常三态：确定异常/疑似异常/待人工，**不进正式意见单自动判 FAIL**，六栏缺签与版次空缺标待人工/疑似；`scripts/titleblock_injection_test.py` 做四例注入与基线误报 0 校验）。产出决定后续所有模块的图纸身份唯一来源（`modules/drawing-register/README.md`）。
 
 ### 2. 适用清单生成（641+26 全量）
 `python scripts/build_scope.py --tags "<项目标签>" --out <工程目录>` 生成 `适用检查项清单.csv`（带 `证据类型` 列）。**逐一提审 = 641 条强条 + 26 个强条索引审查项全量进清单**（按分级整组剔除为错误：F 已废止标 N/A、E 出处待回填标 BLOCKED），另带 131 项正推、143 项反查、校审提纲/地方资料/跨专业接口等来源；来源行数断言 fail-closed（强条索引 26 / 条文库 641 / 反查 143 / 正推 131）。模型只能标 N/A 写理由，不得删行。

@@ -830,6 +830,44 @@ def check_trial_run_layer(root: Path, rep: Report) -> None:
             loc="CHANGELOG.md + README.md + .github/workflows/ci.yml")
 
 
+def check_titleblock_ext_layer(root: Path, rep: Report) -> None:
+    """AB 组：1.0.52 图签字段补全（阶段 2 注册表扩展）。"""
+    et = (root / "scripts" / "extract_titleblock.py").read_text(encoding="utf-8")
+    rl = (root / "scripts" / "register_ledger.py").read_text(encoding="utf-8")
+    dg = (root / "scripts" / "deliverable_gate.py").read_text(encoding="utf-8")
+    tpl = (root / "assets" / "图签核对表-模板.csv").read_text(encoding="utf-8")
+    ci = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    rep.add("AB", "完整图签字段与来源标注（块属性/带标签模板/无标签模板）",
+            all(k in et for k in ("_ATTR_MAP", "match_titleblock_attrs", "字段抽取率",
+                                  "块属性", "带标签模板", "无标签模板", "设计号", "子项号", "版次"))
+            and "--instances" in et,
+            loc="scripts/extract_titleblock.py")
+    rep.add("AB", "签字栏六栏状态与核对表脱敏（人名只存本地注册表）",
+            all(f"签字状态_{k}" in et for k in ("审定", "审核", "项目负责人", "专业负责人", "校审", "设计"))
+            and all(f"签字状态_{k}" in tpl for k in ("审定", "审核", "项目负责人", "专业负责人", "校审", "设计"))
+            and not any(k in tpl for k in ("张三", "李四", "王五", "赵六"))
+            and "注册执业章" in rl and "注册执业章" in tpl,
+            loc="scripts/extract_titleblock.py + assets/图签核对表-模板.csv + scripts/register_ledger.py")
+    rep.add("AB", "五项扩展核对（异常三态，不进正式意见单自动判 FAIL）",
+            "check_titleblock_extended" in rl
+            and all(k in rl for k in ("全套图签字段不一致", "版次空缺", "版次与版本记录表冲突",
+                                      "签字栏缺签", "日期晚于审图日期", "设计阶段与图纸内容疑似不符"))
+            and "不自动判 FAIL" in rl,
+            loc="scripts/register_ledger.py")
+    rep.add("AB", "版本记录表逐行登记（版本号/日期/版次/日期）",
+            all(k in et for k in ("extract_version_rows", "VERSION_ROWS_FIELDS", "日期_版日"))
+            and "版本记录表.csv" in rl and "目录版次" in rl and "目录版次" in dg,
+            loc="scripts/extract_titleblock.py + scripts/register_ledger.py + scripts/deliverable_gate.py")
+    rep.add("AB", "注入测试脚本与 1.0.52 文档/CI 回写",
+            (root / "scripts" / "titleblock_injection_test.py").is_file()
+            and "--self-test" in (root / "scripts" / "titleblock_injection_test.py").read_text(encoding="utf-8")
+            and "titleblock_injection_test.py" in (root / "scripts" / "verify_install.py").read_text(encoding="utf-8")
+            and "titleblock_injection_test.py" in ci
+            and "1.0.52" in (root / "CHANGELOG.md").read_text(encoding="utf-8")
+            and "1.0.52" in (root / "README.md").read_text(encoding="utf-8"),
+            loc="scripts/titleblock_injection_test.py + CHANGELOG.md + README.md + .github/workflows/ci.yml")
+
+
 def check_f(root: Path, rep: Report, dates: list[date]) -> list[dict]:
     results = []
     for d in dates:
@@ -1499,6 +1537,7 @@ def main() -> int:
     check_phase6_batches_layer(root, rep)
     check_phase7_gate_layer(root, rep)
     check_trial_run_layer(root, rep)
+    check_titleblock_ext_layer(root, rep)
     dates_results = check_f(root, rep, dates)
 
     if args.json:
