@@ -789,18 +789,21 @@ def check_phase7_gate_layer(root: Path, rep: Report) -> None:
     ans = root / "benchmark" / "case-02-配电箱金标" / "答案集.csv"
     with open(ans, encoding="utf-8-sig", newline="") as f:
         ar = list(_csv.DictReader(f)) if ans.is_file() else []
-    rep.add("Z", "金标 case-02 14 行逐行核清单与答案集同源、未锁定（不报召回率）",
+    be_txt = (root / "scripts" / "benchmark_eval.py").read_text(encoding="utf-8")
+    rep.add("Z", "金标 case-02 14 行逐行核清单与答案集同源、注明需人工复核（随结果输出口径）",
             len(cl) == 14 and len(ar) == 14
             and {r["缺陷ID"] for r in cl} == {r["缺陷ID"] for r in ar}
-            and all(r["复核状态"] == "待人工" and r["待人工核"] == "是" for r in ar)
+            and all(r["复核状态"] == "需人工复核" and r["待人工核"] == "是" for r in ar)
+            and all("需人工复核" in r["当前复核状态"] for r in cl)
             and any(r["缺陷ID"] == "GS01" and "需拍板" in r["依据问题/拍板选项"] for r in cl)
-            and any(r["缺陷ID"] == "GS03" and "需拍板" in r["依据问题/拍板选项"] for r in cl),
-            f"逐行核清单={len(cl)} 行；答案集未锁定={len(ar)} 行")
+            and any(r["缺陷ID"] == "GS03" and "需拍板" in r["依据问题/拍板选项"] for r in cl)
+            and "_manual_review_note" in be_txt and "金标含需人工复核行" in be_txt,
+            f"逐行核清单={len(cl)} 行；答案集需人工复核={len(ar)} 行")
 
     doc_txt = doc.read_text(encoding="utf-8") if doc.is_file() else ""
-    rep.add("Z", "闸门纪律回写（存疑/BLOCKED 不得转 PASS、闸门不过不出单、G5 不掩盖、benchmark 等金标）",
+    rep.add("Z", "闸门纪律回写（存疑/BLOCKED 不得转 PASS、闸门不过不出单、G5 不掩盖、金标口径随结果输出）",
             all(s in doc_txt for s in ("存疑待核", "BLOCKED", "不得转 PASS", "闸门不过不出单",
-                                       "G5", "金标锁定前不跑两轮真实项目试运行"))
+                                       "G5", "金标含需人工复核行"))
             and "deliverable_gate.py" in (root / "SKILL.md").read_text(encoding="utf-8")
             and "G15~G20" in (root / "README.md").read_text(encoding="utf-8")
             and "1.0.50" in (root / "CHANGELOG.md").read_text(encoding="utf-8"),
@@ -1430,9 +1433,9 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
 
     # 5) 金标锁定闸门
     be = (root / "scripts/benchmark_eval.py").read_text(encoding="utf-8")
-    rep.add("V", "benchmark_eval.py 新增金标锁定闸门（未锁定不报召回率/误报率）",
-            all(k in be for k in ("_lock_gate", "未锁定", "不报告召回率", "答案集")),
-            loc="scripts/benchmark_eval.py", fix="恢复 _lock_gate：答案集未全部已复核则拒算召回率/误报率")
+    rep.add("V", "benchmark_eval.py 金标含需人工复核行口径随结果输出（不再以未锁定为由拒报）",
+            all(k in be for k in ("_manual_review_note", "金标含需人工复核行", "需人工复核行数", "答案集")),
+            loc="scripts/benchmark_eval.py", fix="恢复 _manual_review_note：评测结果输出需人工复核标注与口径")
     try:
         ans_p = root / "benchmark/case-02-配电箱金标/答案集.csv"
         rows = list(csv.DictReader(ans_p.read_text(encoding="utf-8-sig").splitlines()))
@@ -1441,11 +1444,11 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
         banned = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|(?<!\d)1[3-9]\d{9}(?!\d)|[A-Za-z]:\\")
         raw = ans_p.read_text(encoding="utf-8-sig")
         note = (root / "benchmark/case-02-配电箱金标/说明.md").read_text(encoding="utf-8")
-        rep.add("V", "金标答案集 case-02 为 14 条待人工基线（正向 10 / 负例 4），说明文件注明脱敏代称且 0 敏感命中",
-                len(rows) == 14 and states == {"待人工"} and manual == {"是"}
+        rep.add("V", "金标答案集 case-02 为 14 条需人工复核基线（正向 10 / 负例 4），说明文件注明脱敏代称且 0 敏感命中",
+                len(rows) == 14 and states == {"需人工复核"} and manual == {"是"}
                 and sum(1 for r in rows if not str(r.get("判定类型", "")).startswith("误报")) == 10
                 and sum(1 for r in rows if str(r.get("判定类型", "")).startswith("误报")) == 4
-                and "项目A（代称）" in note and "未锁定" in note
+                and "项目A（代称）" in note and "金标含需人工复核行" in note
                 and not banned.search(raw) and not banned.search(note),
                 f"条数 {len(rows)} 复核状态 {states} 待人工核 {manual}")
     except Exception as exc:  # noqa: BLE001
@@ -1471,7 +1474,7 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
             and "19DX101" in rm and "1.0.46" in rm,
             loc="modules/README.md + references/00-导航.md + references/data/README.md + README.md",
             fix="回写阶段 4 脚本归属与能力行")
-    rep.add("V", "两份阶段 4 参考文档写明九项错漏检查与查表口径（含不猜连线/金标未锁定不报准确率）",
+    rep.add("V", "两份阶段 4 参考文档写明九项错漏检查与查表口径（含不猜连线/金标需人工复核口径）",
             all(k in doc05 for k in ("上下级箱号对应", "回路编号", "开关整定与电缆截面", "负荷计算",
                                      "备用回路", "消防回路独立性", "双电源切换",
                                      "系统图与设计说明参数一致性", "标注缺失")),

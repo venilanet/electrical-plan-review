@@ -23,6 +23,8 @@
 - 图纸目录图签四表.xlsx（四张 sheet：图纸注册表 / 目录核对表 / 图签核对表 / 异常清单）
 - 图纸注册统计.json
 
+口径（使用者 2026-12-24 核定）：目录与图签不一致时以图签为准，意见指向目录修正，不判图签错。
+
 用法：
   python scripts/register_ledger.py build --manifest manifest.json --out outdir
   python scripts/register_ledger.py bench --registry 图纸注册表.csv --gold gold.csv --out metrics.json
@@ -551,14 +553,14 @@ def check_consistency(records: list[dict], directories: list[dict],
                                        f"目录「{row['目录图名']}」≠ 图签「{rec['图名']}」（相似度 {ratio:.2f}）",
                                        "目录与图签图名文字不一致（相似度≥0.60，可能为简称/排版差异）",
                                        rec, pos=f"{rec['坐标范围']}；目录页 {d['file']} 框{d['frame_seq']} 行y={row['行y']}",
-                                       suggest="人工核对目录与图签图名，以现行图签为准")
+                                       suggest="人工核对目录与图签图名；以现行图签为准，意见指向目录修正，不判图签错（使用者2026-12-24核定）")
                     else:
                         result = "不一致（图名）"
                         aid = add_anom("目录图名与图签图名不一致", "确定异常",
                                        f"目录「{row['目录图名']}」≠ 图签「{rec['图名']}」（相似度 {ratio:.2f}）",
                                        "目录与图签图名文字明显不一致",
                                        rec, pos=f"{rec['坐标范围']}；目录页 {d['file']} 框{d['frame_seq']} 行y={row['行y']}",
-                                       suggest="核对是否目录未随改图更新或拿错图纸")
+                                       suggest="按目录未随改图更新处理，意见指向目录修正，不判图签错（使用者2026-12-24核定）")
                 if aid:
                     rec_dir_status[rec["drawing_id"]] = (result, aid)
                     if "确定异常" in anomalies[-1]["异常状态"]:

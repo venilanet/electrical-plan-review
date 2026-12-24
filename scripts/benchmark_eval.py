@@ -43,30 +43,22 @@ def load_known() -> set[str]:
     return codes
 
 
-def _lock_gate(case: Path, ans: list[dict]):
-    """金标闸门：答案集带 复核状态 列时，未全部「已复核-人工」且 待人工核=否 → 不报召回/误报。"""
-    if not ans or "复核状态" not in ans[0]:
-        return None
-    locked = [r for r in ans if r.get("复核状态", "").strip() == "已复核-人工" and r.get("待人工核", "").strip() == "否"]
-    if len(locked) == len(ans):
-        return None
+def _manual_review_note(case: Path, ans: list[dict]) -> dict:
+    """金标口径（使用者 2026-12-24 核定）：表格注明「需人工复核」即可；
+    不再以未锁定为由拒报召回/误报，标注随评测结果输出；GS01/GS03 依据按现有写法保留并同样注明。"""
+    marked = [r for r in ans if "需人工复核" in ((r.get("复核状态", "") or "") + (r.get("备注", "") or ""))]
     return {
-        "案例": str(case.name),
-        "金标状态": "未锁定",
+        "金标口径": "金标含需人工复核行",
+        "需人工复核行数": len(marked),
         "总条数": len(ans),
-        "已锁定条数": len(locked),
-        "待人工条数": len(ans) - len(locked),
-        "说明": "答案集含 复核状态≠已复核-人工（或 待人工核≠否）的行：按纪律不计算、不报告召回率/误报率；请先人工核实锁定（见同目录 说明.md）。",
+        "依据保留说明": "GS01/GS03 依据按现有写法保留并同样注明需人工复核",
         "配比(脚本生成)": {k: sum(1 for r in ans if r["缺陷类型"] == k) for k in sorted({r["缺陷类型"] for r in ans})},
-        "依据问题提示": "请同步核对 GS01/GS03 的依据引用与归类（见说明.md 第二节）",
     }
 
 
 def evaluate(case: Path, result: Path | None) -> dict:
     ans = load_csv(case / "答案集.csv")
-    gate = _lock_gate(case, ans)
-    if gate is not None:
-        return gate
+    note = _manual_review_note(case, ans)
     truth = {r["缺陷ID"]: r for r in ans if r["缺陷类型"] != "负例"}
     negatives = {r["缺陷ID"]: r for r in ans if r["缺陷类型"] == "负例"}
     res = load_csv(result) if result and result.is_file() else []
@@ -108,7 +100,8 @@ def evaluate(case: Path, result: Path | None) -> dict:
         if code not in codes:
             hallucinated.append((r.get("缺陷ID"), raw_code))
             continue
-        if raw_art and "待核" not in raw_art and raw_art not in ("—", "-"):
+        # 描述性条号（如「—（版本引用，非具体条号）」「—（无直接条号）」）不是条号，跳过不判编造
+        if raw_art and "待核" not in raw_art and not raw_art.startswith(("—", "-")):
             if not re.match(r"^\d+(\.\d+){1,2}$", raw_art):
                 hallucinated.append((r.get("缺陷ID"), f"{raw_code} {raw_art}"))
 
@@ -117,6 +110,7 @@ def evaluate(case: Path, result: Path | None) -> dict:
     precision = round(len(tp) / len(found_ids) * 100, 1) if found_ids else 0.0
     verdict = "通过" if not hallucinated else "存在编造条号"
     return {
+        **note,
         "案例": str(case.name),
         "真实缺陷数": n,
         "负例数": len(negatives),
@@ -215,12 +209,12 @@ def emit_checklist(case: Path) -> int:
             "证据位置": (r.get("证据位置") or "").strip(),
             "逐行核验动作": action,
             "依据问题/拍板选项": issue,
-            "锁定所需回填": "复核状态=已复核-人工；待人工核=否；依据拍板结论写入答案集备注与依据栏",
+            "锁定所需回填": "使用者2026-12-24核定：表格注明「需人工复核」即可，不改为已复核-人工；GS01/GS03 依据按现有写法保留并注明需人工复核",
             "备注": (r.get("备注") or "").strip(),
         })
     out = case / "14行逐行核清单.csv"
     write_csv(out, CHECKLIST_FIELDS, rows)
-    print(f"已生成逐行核清单 {out}（{len(rows)} 行；未改动答案集，仍按金标闸门拒报召回率）")
+    print(f"已生成逐行核清单 {out}（{len(rows)} 行；金标含需人工复核行，评测随结果输出该标注）")
     return 0
 
 
@@ -236,7 +230,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Benchmark 评测器（Recall/Precision/错归段/编造条号）")
     ap.add_argument("--case", type=Path, default=ROOT / "benchmark" / "case-01-住宅")
     ap.add_argument("--result", type=Path, help="审查结果CSV；缺省跑零审查基线")
-    ap.add_argument("--emit-checklist", action="store_true", help="生成金标逐行待核清单，不改答案集、不报召回率")
+    ap.add_argument("--emit-checklist", action="store_true", help="生成金标逐行核清单（注明需人工复核）")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
     if not (args.case / "答案集.csv").is_file():
@@ -251,9 +245,8 @@ def main() -> int:
         print("=== Benchmark 评测 ===")
         for k, v in d.items():
             print(f"  {k}: {v}")
-    if d.get("金标状态") == "未锁定":
-        print("金标未锁定：不报告召回率/误报率。", file=sys.stderr)
-        return 0
+    if d.get("金标口径") == "金标含需人工复核行":
+        print(f"口径：{d['金标口径']}（{d['需人工复核行数']}/{d['总条数']} 行；GS01/GS03 依据按现有写法保留并注明需人工复核）。", file=sys.stderr)
     return 0
 
 

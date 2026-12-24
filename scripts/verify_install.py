@@ -370,7 +370,7 @@ def smoke() -> dict[str, bool | None]:
                                 ("范围受限台账初始化自测", "init_ledger_from_scope.py", "--self-test"),
                                 ("图签字段补全抽取自测", "extract_titleblock.py", "--self-test"),
                                 ("图签五项核对注入自测", "titleblock_injection_test.py", "--self-test"),
-                                ("金标case-02未锁定闸门", "benchmark_eval.py", "--case benchmark/case-02-配电箱金标"),
+                                ("金标case-02需人工复核口径", "benchmark_eval.py", "--case benchmark/case-02-配电箱金标"),
                                 ("证据类型标注校验", "tag_evidence_type.py", "--check")]:
             r3 = subprocess.run(
                 [sys.executable, str(SCRIPTS / script)] + arg.split(),
