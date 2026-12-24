@@ -694,11 +694,82 @@ def check_phase6_layer(root: Path, rep: Report) -> None:
             f"对撞项={len(cd_rows)}")
 
     rep.add("X", "阶段 6 文档回写与未固化专业提醒（人防/节能/抗震正推 0 维持未覆盖）",
-            all("1.0.48" in (root / p).read_text(encoding="utf-8")
+            all("1.0.49" in (root / p).read_text(encoding="utf-8")
                 for p in ("SKILL.md", "README.md", "CHANGELOG.md", "references/00-导航.md",
                           "references/平面图审查.md", "modules/drawing-coordination/README.md"))
             and "正推规则为 0" in (root / "references/平面图审查.md").read_text(encoding="utf-8"),
             loc="SKILL.md + README.md + CHANGELOG.md + 00-导航.md + 平面图审查.md")
+
+
+def check_phase6_batches_layer(root: Path, rep: Report) -> None:
+    """Y 组：阶段 6 批次 3~5（供配电/消防配电、防雷接地、弱电、空规则包边界）。"""
+    import json as _json
+    scripts = ["plan_power_solidify.py", "plan_grounding_solidify.py", "plan_weak_solidify.py"]
+    docs = ["references/专业平面固化-供配电与消防配电.md",
+            "references/专业平面固化-防雷接地.md",
+            "references/专业平面固化-弱电与未覆盖专业边界.md"]
+    data = [
+        "references/data/配电平面固化-实测基准/配电平面未匹配块处置清单.csv",
+        "references/data/配电平面固化-实测基准/配电平面箱号绑定核对清单.csv",
+        "references/data/配电平面固化-实测基准/配电平面图错漏检查清单.csv",
+        "references/data/配电平面固化-实测基准/配电平面固化-覆盖五数.json",
+        "references/data/配电平面固化-实测基准/火报平面双通道复核清单.csv",
+        "references/data/防雷平面固化-实测基准/防雷平面未匹配块处置清单.csv",
+        "references/data/防雷平面固化-实测基准/防雷平面引下线间距筛查明细.csv",
+        "references/data/防雷平面固化-实测基准/防雷平面图错漏检查清单.csv",
+        "references/data/防雷平面固化-实测基准/防雷平面固化-覆盖五数.json",
+        "references/data/弱电平面固化-实测基准/弱电平面未匹配块处置清单.csv",
+        "references/data/弱电平面固化-实测基准/弱电平面管槽标注核对清单.csv",
+        "references/data/弱电平面固化-实测基准/弱电平面图错漏检查清单.csv",
+        "references/data/弱电平面固化-实测基准/弱电平面固化-覆盖五数.json",
+        "references/data/弱电平面固化-实测基准/空规则包与未覆盖专业边界清单.csv",
+    ]
+    rep.add("Y", "阶段 6 批次 3~5 三脚本 + 三文档 + 基准产物齐全",
+            all((root / "scripts" / s).is_file() for s in scripts)
+            and all((root / d).is_file() for d in docs + data),
+            loc="scripts/plan_power_solidify.py 等 + references/专业平面固化-*.md")
+
+    def _load(rel: str) -> dict:
+        p = root / rel
+        return _json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+
+    p = _load("references/data/配电平面固化-实测基准/配电平面固化-覆盖五数.json")
+    lv = p.get("识别等级拆分（设备清单）", {}).get("实例数", {})
+    rep.add("Y", "供配电/消防配电固化自洽（295=76+185+34，190 箱绑定 29/190，G015/G031/G122 BLOCKED，火报双通道复核 25 条）",
+            p.get("顶层实例合计") == 295 and lv == {"指纹确定": 76, "待确认": 185, "未识别": 34}
+            and p.get("箱柜合计") == 190 and p.get("箱型可读") == 166 and p.get("近邻绑定箱数") == 29
+            and p.get("平面类强条（实测 3 条）") == {"G015": "BLOCKED", "G031": "BLOCKED", "G122": "BLOCKED"}
+            and p.get("火报双通道复核条目") == 25
+            and p.get("覆盖五数（本批实测，待使用者核数与双通道复核）", {}).get("BLOCKED") == 3,
+            f"顶层={p.get('顶层实例合计')} 等级={lv} 绑定={p.get('绑定率')}")
+
+    g = _load("references/data/防雷平面固化-实测基准/防雷平面固化-覆盖五数.json")
+    rep.add("Y", "防雷接地固化自洽（368=引下线 292+屋面/接地 76，无块级图例表，G449/G452/G444 BLOCKED）",
+            g.get("顶层实例合计") == 368 and g.get("识别等级拆分", {}).get("待确认（无块级图例表）") == 368
+            and g.get("引下线筛查", {}).get("引下线点总数") == 292
+            and g.get("平面类强条（实测 3 条）") == {"G449": "BLOCKED", "G452": "BLOCKED", "G444": "BLOCKED"}
+            and g.get("覆盖五数（本批实测，待使用者核数与双通道复核）", {}).get("BLOCKED") == 3,
+            f"顶层={g.get('顶层实例合计')} 引下线={g.get('引下线筛查', {}).get('引下线点总数')}")
+
+    w = _load("references/data/弱电平面固化-实测基准/弱电平面固化-覆盖五数.json")
+    cs = w.get("管槽标注", {})
+    rep.add("Y", "弱电固化自洽（183=163+20，指纹确定 0，77 组/108 次标注，G083/G085/G078 BLOCKED）",
+            w.get("顶层实例合计") == 183
+            and w.get("识别等级拆分", {}).get("实例数") == {"待确认": 163, "未识别": 20}
+            and cs.get("标注组数（去重文本）") == 77 and cs.get("出现次数合计") == 108
+            and cs.get("含壁厚/管型等级组数") == 0
+            and w.get("平面类强条（实测 3 条）") == {"G083": "BLOCKED", "G085": "BLOCKED", "G078": "BLOCKED"}
+            and w.get("覆盖五数（本批实测，待使用者核数与双通道复核）", {}).get("BLOCKED") == 3,
+            f"顶层={w.get('顶层实例合计')} 标注={cs.get('标注组数（去重文本）')}组/{cs.get('出现次数合计')}次")
+
+    ep = root / "references/data/弱电平面固化-实测基准/空规则包与未覆盖专业边界清单.csv"
+    with open(ep, encoding="utf-8-sig", newline="") as f:
+        er = list(csv.DictReader(f)) if ep.is_file() else []
+    rep.add("Y", "人防/节能绿建/机电抗震空规则包明确维持未覆盖（Z=0、独立平面图 0、不补凑规则）",
+            len(er) == 3 and {r["专业"] for r in er} == {"人防", "节能绿建", "机电抗震"}
+            and all(int(r["正推Z项"]) == 0 and int(r["本套图独立电气平面图数"]) == 0
+                    and "维持未覆盖" in r["本批处置"] and r["补规则与固化的前置条件"] for r in er),
+            f"未覆盖专业={[r['专业'] for r in er]}")
 
 
 def check_f(root: Path, rep: Report, dates: list[date]) -> list[dict]:
@@ -1367,6 +1438,7 @@ def main() -> int:
     check_phase4_layer(root, rep)
     check_phase5_layer(root, rep)
     check_phase6_layer(root, rep)
+    check_phase6_batches_layer(root, rep)
     dates_results = check_f(root, rep, dates)
 
     if args.json:

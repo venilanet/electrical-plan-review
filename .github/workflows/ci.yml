@@ -71,6 +71,12 @@ jobs:
           python scripts/cross_discipline_collision.py --self-test
           python scripts/cross_discipline_collision.py --check
 
+      - name: 5a6. 阶段 6 批次 3~5（供配电/防雷/弱电）自测
+        run: |
+          python scripts/plan_power_solidify.py --self-test
+          python scripts/plan_grounding_solidify.py --self-test
+          python scripts/plan_weak_solidify.py --self-test
+
       - name: 5b. 规范清单覆盖率（防遗漏）
         run: python scripts/check_spec_coverage.py
 

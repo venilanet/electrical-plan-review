@@ -148,6 +148,25 @@ REQUIRED_FILES = [
     "references/data/照明平面固化-实测基准/照明平面图错漏检查清单.csv",
     "references/data/照明平面固化-实测基准/照明平面固化-覆盖五数.json",
     "references/data/跨专业对撞表-基准.csv",
+    # 1.0.49 阶段 6 批次 3~5：供配电/消防配电、防雷接地、弱电与空规则包边界
+    "scripts/plan_power_solidify.py", "scripts/plan_grounding_solidify.py",
+    "scripts/plan_weak_solidify.py",
+    "references/专业平面固化-供配电与消防配电.md", "references/专业平面固化-防雷接地.md",
+    "references/专业平面固化-弱电与未覆盖专业边界.md",
+    "references/data/配电平面固化-实测基准/配电平面未匹配块处置清单.csv",
+    "references/data/配电平面固化-实测基准/配电平面箱号绑定核对清单.csv",
+    "references/data/配电平面固化-实测基准/配电平面图错漏检查清单.csv",
+    "references/data/配电平面固化-实测基准/配电平面固化-覆盖五数.json",
+    "references/data/配电平面固化-实测基准/火报平面双通道复核清单.csv",
+    "references/data/防雷平面固化-实测基准/防雷平面未匹配块处置清单.csv",
+    "references/data/防雷平面固化-实测基准/防雷平面引下线间距筛查明细.csv",
+    "references/data/防雷平面固化-实测基准/防雷平面图错漏检查清单.csv",
+    "references/data/防雷平面固化-实测基准/防雷平面固化-覆盖五数.json",
+    "references/data/弱电平面固化-实测基准/弱电平面未匹配块处置清单.csv",
+    "references/data/弱电平面固化-实测基准/弱电平面管槽标注核对清单.csv",
+    "references/data/弱电平面固化-实测基准/弱电平面图错漏检查清单.csv",
+    "references/data/弱电平面固化-实测基准/弱电平面固化-覆盖五数.json",
+    "references/data/弱电平面固化-实测基准/空规则包与未覆盖专业边界清单.csv",
 ]
 
 # 必需依赖（缺任一则功能不可用，FAIL）；可选依赖（仅增强，WARN）
@@ -335,6 +354,9 @@ def smoke() -> dict[str, bool | None]:
                                 ("照明固化基准自测", "plan_lighting_solidify.py", "--self-test"),
                                 ("跨专业对撞表自测", "cross_discipline_collision.py", "--self-test"),
                                 ("跨专业对撞表校验", "cross_discipline_collision.py", "--check"),
+                                ("供配电/消防配电固化自测", "plan_power_solidify.py", "--self-test"),
+                                ("防雷接地固化自测", "plan_grounding_solidify.py", "--self-test"),
+                                ("弱电与空规则包边界自测", "plan_weak_solidify.py", "--self-test"),
                                 ("证据类型标注校验", "tag_evidence_type.py", "--check")]:
             r3 = subprocess.run(
                 [sys.executable, str(SCRIPTS / script), arg],
