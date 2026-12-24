@@ -17,6 +17,7 @@ ATSE 参数表、三处图纸出处表；结果逐箱逐回路留痕，确认的
 
 硬纪律：
 - 不以开关整定 In 代替 ATSE 额定 Ie；不以负荷电流/回路 Ib 代替负荷计算电流 Ic。
+- 不把型号中的壳架号当 Ie；壳架与额定电流须按使用者核定的对照表核验（AT06）。
 - 不估算回路预期短路电流；图纸无 Ikp 或无 ATSE 耐受参数一律 BLOCKED。
 - 级别未标注时标 BLOCKED，不默认 PC 或 CB；CB 级不套用 1.25 公式。
 - 识别不到 ATSE 的箱子在记录中标「未识别 ATSE」，计入覆盖数，不静默跳过。
@@ -42,6 +43,7 @@ AT_RULES = {
     "AT03": "CB级消防/应急照明负荷检查（短路保护/过负荷报警/上下级配合）",
     "AT04": "图纸一致性（系统图/设备选型表/设计说明三处型号·级别·Ie·极数）",
     "AT05": "ATSE 识别与双电源箱清单先行",
+    "AT06": "壳架—额定电流匹配（使用者2026-12-25核定对照表）",
 }
 
 BASIS = {
@@ -53,11 +55,12 @@ BASIS = {
     "AT03_EMERG": "GB 51348-2019 第7.5.4条第5款 + 第7.6.1条第2款（CB级应急照明负荷）",
     "AT04": "GB 51348-2019 第7.5.4条（选型一致性）；图纸三源比对",
     "AT05": "图纸识别与覆盖（系统图文字/块属性 + 双电源箱筛查）",
+    "AT06": "使用者2026-12-25核定「ATSE 同一壳架下可选用的额定电流」对照表（references/data/ATSE-壳架额定电流对照.csv；产品选型参数口径，非强条）",
 }
 
 RECORD_COLS = [
     "箱号", "电箱名称", "图号", "回路", "规则编号", "检查项",
-    "ATSE型号", "ATSE级别", "ATSE_Ie_A", "ATSE极数",
+    "ATSE型号", "ATSE级别", "ATSE壳架_A", "ATSE_Ie_A", "ATSE极数",
     "Ic_A", "Ic来源", "1.25×Ic_A",
     "预期短路电流Ikp_kA", "ATSE耐受Icw_kA", "ATSE接通Icm_kA",
     "判定", "缺项说明", "判定依据/条文出处", "证据来源通道",
@@ -66,7 +69,7 @@ RECORD_COLS = [
 
 LIST_COLS = [
     "箱号", "电箱名称", "图号", "进线行数", "筛查信号", "ATSE识别状态",
-    "ATSE型号", "ATSE级别", "ATSE_Ie_A", "ATSE极数", "识别来源通道", "备注",
+    "ATSE型号", "ATSE级别", "ATSE壳架_A", "ATSE_Ie_A", "ATSE极数", "识别来源通道", "备注",
 ]
 
 PROBLEM_COLS = [
@@ -80,6 +83,28 @@ THREE_FIELDS = ("型号", "级别", "Ie_A", "极数")
 
 # 双电源箱先行筛查信号（进线两路 / 母联 / ATS 字样）
 DUAL_SIGNALS = ("ATSE", "ATS", "双电源", "切换", "母联", "互投", "两路进线")
+
+# 壳架—额定电流对照表（使用者 2026-12-25 核定；产品选型参数口径，非强条）
+FRAME_TABLE_PATH = Path(__file__).resolve().parent.parent / "references/data/ATSE-壳架额定电流对照.csv"
+
+
+def load_frame_table() -> tuple[dict[int, list[float]], dict[int, str]]:
+    """返回 ({壳架: [可选Ie数值]}, {壳架: 可选Ie原始标签})；文件缺失即显式报错，不内猜。"""
+    numeric: dict[int, list[float]] = {}
+    labels: dict[int, str] = {}
+    for r in load_csv(FRAME_TABLE_PATH):
+        f = num(r.get("壳架_A"))
+        if f is None:
+            continue
+        key = int(f)
+        raw = [x.strip() for x in re.split(r"[;；,，、]", str(r.get("可选额定电流_A") or "")) if x.strip()]
+        vals = [v for x in raw if (v := num(x)) is not None]
+        if vals:
+            numeric[key] = vals
+            labels[key] = "/".join(raw)
+    if not numeric:
+        raise RuntimeError(f"壳架—额定电流对照表为空或不可读：{FRAME_TABLE_PATH}")
+    return numeric, labels
 
 
 def load_csv(path: Path | None) -> list[dict]:
@@ -101,6 +126,8 @@ def write_csv(path: Path, cols: list[str], rows: list[dict]) -> None:
 def fmt(v: float | None, nd: int = 2) -> str:
     if v is None:
         return ""
+    if nd == 0:  # 整数档位（壳架号）不得 rstrip 末尾 0，否则 160→16
+        return str(int(round(v)))
     s = f"{v:.{nd}f}".rstrip("0").rstrip(".")
     return s or "0"
 
@@ -115,29 +142,71 @@ def num(s) -> float | None:
     return float(m.group(0)) if m else None
 
 
+FRAME_IES, FRAME_LABELS = load_frame_table()
+FRAMES = set(FRAME_IES)
+ALL_IES = {v for vals in FRAME_IES.values() for v in vals}
+FRAME_OF_IE = {v: sorted(f for f, vals in FRAME_IES.items() if v in vals) for v in ALL_IES}
+
+
 def norm(s) -> str:
     return re.sub(r"\s+", "", str(s or "")).upper().replace("Ａ", "A").replace("级", "级")
 
 
 def parse_atse_text(text: str) -> dict:
-    """从系统图开关文字/块属性提取型号、级别、Ie、极数。不回退到整定 In。"""
+    """提取型号、壳架、级别、Ie、极数。不把壳架号当 Ie，不回退到整定 In。"""
     t = str(text or "").strip()
-    out = {"型号": "", "级别": "", "Ie_A": None, "极数": ""}
+    out = {"型号": "", "级别": "", "壳架_A": None, "Ie_A": None, "极数": "", "解析留痕": ""}
     if not re.search(r"ATSE|ATS|双电源", t, re.I):
         return out
     out["型号"] = t
     m = re.search(r"(PC|CB)\s*级", t, re.I)
     if m:
         out["级别"] = m.group(1).upper() + "级"
-    # 兼容 ATSE-40A-4P/PC级、ATSE-100/4P、ATSE 63A 4P CB级 等写法
+    m = re.search(r"(\d+)\s*P\b", t, re.I)
+    if m:
+        out["极数"] = m.group(1) + "P"
+
+    # 1) 显式成对写法：壳架/额定电流（ATSE-160/100b-4P、WATSN-100/63A、壳架160 额定电流100A）
+    for pm in re.finditer(
+        r"(?:壳架\s*(?:电流)?\s*)?(\d{2,4})\s*(?:壳架|A)?\s*(?:[/\-－—、,，]|\s+)\s*"
+        r"(?:额定电流\s*|Ie\s*[=:]?\s*)?(\d{2,4})\s*(b|B)?\s*A?", t, re.I):
+        f, ie = int(pm.group(1)), float(pm.group(2))
+        if f in FRAMES:
+            out["壳架_A"], out["Ie_A"] = f, ie
+            out["解析留痕"] = f"壳架/额定电流成对写法：{pm.group(0).strip()}"
+            return out
+
+    # 2) 显式标注 Ie / 额定电流 / 壳架
+    ml = re.search(r"(?:Ie|额定电流)\s*[=:：]?\s*(\d{2,4})\s*(b|B)?\s*A?", t, re.I)
+    if ml:
+        out["Ie_A"] = float(ml.group(1))
+        out["解析留痕"] = f"显式标注额定电流：{ml.group(0).strip()}"
+    mf = re.search(r"壳架\s*(?:电流)?\s*[=:：]?\s*(\d{2,4})", t, re.I)
+    if mf and int(mf.group(1)) in FRAMES:
+        out["壳架_A"] = int(mf.group(1))
+        out["解析留痕"] = (out["解析留痕"] + "；" if out["解析留痕"] else "") + f"显式标注壳架：{mf.group(0).strip()}"
+    if out["Ie_A"] is not None or out["壳架_A"] is not None:
+        return out
+
+    # 3) 带 b 后缀的额定电流写法（ATSE-100b-4P）
+    mb = re.search(r"(?:ATSE|ATS)[^\d]{0,4}(\d{2,4})\s*b\b", t, re.I)
+    if mb:
+        out["Ie_A"] = float(mb.group(1))
+        out["解析留痕"] = f"b后缀额定电流：{mb.group(0).strip()}"
+        return out
+
+    # 4) 单数字兜底：命中壳架集合时只记壳架、不默认当 Ie（防壳架号误作 Ie 假 PASS）
     m = re.search(r"(?:ATSE|ATS)[^\d]{0,4}(\d+(?:\.\d+)?)\s*A?(?=[-//\s]|$)", t, re.I)
     if not m:
         m = re.search(r"(\d+(?:\.\d+)?)\s*A", t, re.I)
     if m:
-        out["Ie_A"] = float(m.group(1))
-    m = re.search(r"(\d+)\s*P\b", t, re.I)
-    if m:
-        out["极数"] = m.group(1) + "P"
+        v = float(m.group(1))
+        if v == int(v) and int(v) in FRAMES:
+            out["壳架_A"] = int(v)
+            out["解析留痕"] = f"单数字{v:g}A命中壳架集合，不默认当Ie（须核额定电流标注）"
+        else:
+            out["Ie_A"] = v
+            out["解析留痕"] = f"单数字额定电流：{m.group(0).strip()}"
     return out
 
 
@@ -187,7 +256,7 @@ def extract_boxes(circuits: list[dict]) -> list[dict]:
         boxes.append({
             "图号": dwg, "箱号": box, "电箱名称": name, "rows": rows,
             "进线行数": in_count, "筛查信号": sig,
-            "atse": parsed or {"型号": "", "级别": "", "Ie_A": None, "极数": ""},
+            "atse": parsed or {"型号": "", "级别": "", "壳架_A": None, "Ie_A": None, "极数": "", "解析留痕": ""},
             "识别状态": "已识别" if parsed else "未识别 ATSE",
             "识别来源通道": src_channel,
         })
@@ -307,6 +376,7 @@ def blank_record(box: dict, rule: str, circuit: str = "进线") -> dict:
         "箱号": box["箱号"], "电箱名称": box["电箱名称"], "图号": box["图号"],
         "回路": circuit, "规则编号": rule, "检查项": AT_RULES[rule],
         "ATSE型号": box["atse"]["型号"], "ATSE级别": box["atse"]["级别"],
+        "ATSE壳架_A": fmt(box["atse"].get("壳架_A"), 0),
         "ATSE_Ie_A": fmt(box["atse"]["Ie_A"]), "ATSE极数": box["atse"]["极数"],
         "Ic_A": "", "Ic来源": "", "1.25×Ic_A": "",
         "预期短路电流Ikp_kA": "", "ATSE耐受Icw_kA": "", "ATSE接通Icm_kA": "",
@@ -329,6 +399,8 @@ def evaluate(box: dict, calc_idx: dict, param_idx: dict, three_idx: dict,
     for f in ("级别", "极数"):
         if not atse.get(f) and p.get(f):
             atse[f] = p[f]
+    if atse.get("壳架_A") is None and num(p.get("壳架_A")) is not None:
+        atse["壳架_A"] = int(num(p["壳架_A"]))
     if atse["Ie_A"] is None and num(p.get("Ie_A")) is not None:
         atse["Ie_A"] = num(p["Ie_A"])
     box["atse"] = atse
@@ -466,6 +538,37 @@ def evaluate(box: dict, calc_idx: dict, param_idx: dict, three_idx: dict,
         st, miss, places = check_three_source(k, three_idx.get(k, {}), atse, box["识别来源通道"])
         r4["判定"], r4["缺项说明"], r4["三处出处"] = st, miss, places
     recs.append(r4)
+
+    # AT06 壳架—额定电流匹配（使用者2026-12-25核定对照表）
+    r6 = blank_record(box, "AT06")
+    frame = atse.get("壳架_A")
+    if box["识别状态"] == "未识别 ATSE":
+        r6["缺项说明"] = "未识别 ATSE，无法核壳架—额定电流匹配"
+    elif frame is None and ie is None:
+        r6["缺项说明"] = "缺壳架号与额定电流Ie（不把型号首个数字默认当Ie）"
+    elif frame is None:
+        frames_for_ie = FRAME_OF_IE.get(ie, [])
+        if not frames_for_ie:
+            r6["判定"] = "FAIL"
+            r6["缺项说明"] = f"Ie={fmt(ie)}A 不在核定壳架—额定电流对照表任一档内，且型号未标壳架号"
+        else:
+            r6["缺项说明"] = (f"型号未明确壳架号，无法核壳架—额定电流匹配；"
+                              f"Ie={fmt(ie)}A 对应壳架 {'/'.join(map(str, frames_for_ie))}，须确认壳架标注")
+    elif frame not in FRAME_IES:
+        r6["缺项说明"] = (f"壳架{frame}不在核定对照表（{'/'.join(map(str, sorted(FRAMES)))}），无法核验")
+    elif ie is None:
+        r6["缺项说明"] = (f"缺额定电流Ie（壳架{frame}可选：{FRAME_LABELS[frame]}；"
+                          "不以壳架号代替Ie）")
+    elif ie in FRAME_IES[frame]:
+        r6["判定"] = "PASS"
+        r6["备注"] = f"壳架{frame} / Ie={fmt(ie)}A 在核定可选清单内（{FRAME_LABELS[frame]}）"
+    else:
+        r6["判定"] = "FAIL"
+        r6["缺项说明"] = (f"壳架{frame}可选额定电流仅 {FRAME_LABELS[frame]}，"
+                          f"实际Ie={fmt(ie)}A 不匹配（壳架号可能被误作Ie，须核型号与参数表）")
+    if atse.get("解析留痕"):
+        r6["备注"] = (r6["备注"] + "；" if r6["备注"] else "") + atse["解析留痕"]
+    recs.append(r6)
     return recs
 
 
@@ -542,6 +645,7 @@ def run(circuits: Path, out_dir: Path, extra: Path | None = None,
             "进线行数": b["进线行数"], "筛查信号": b["筛查信号"],
             "ATSE识别状态": b["识别状态"],
             "ATSE型号": b["atse"]["型号"], "ATSE级别": b["atse"]["级别"],
+            "ATSE壳架_A": fmt(b["atse"].get("壳架_A"), 0),
             "ATSE_Ie_A": fmt(b["atse"]["Ie_A"]), "ATSE极数": b["atse"]["极数"],
             "识别来源通道": b["识别来源通道"],
             "备注": "进线回路不静默跳过" if b["识别状态"] != "已识别" else "",
@@ -560,7 +664,7 @@ def run(circuits: Path, out_dir: Path, extra: Path | None = None,
         "",
         f"- 双电源箱总数：{cov['双电源箱总数']}；已查数：{cov['已查数']}；未识别 ATSE：{cov['未识别ATSE箱数']}",
         f"- 逐检查项判定合计：{cov['判定合计']}",
-        "- 缺项一律 BLOCKED，写明缺什么；不估算短路电流、不默认 PC/CB、不以整定 In 代替 Ie、不以负荷电流代替 Ic。",
+        "- 缺项一律 BLOCKED，写明缺什么；不估算短路电流、不默认 PC/CB、不以整定 In 代替 Ie、不以壳架号代替 Ie、不以负荷电流代替 Ic；AT06 按使用者2026-12-25核定壳架—额定电流对照表核验。",
         "",
         "| 规则 | 检查项 | PASS | FAIL | BLOCKED | N/A |",
         "| --- | --- | ---: | ---: | ---: | ---: |",
@@ -591,7 +695,7 @@ def write_fixture(d: Path, circuits: list[dict], calc: list[dict],
               ["图号", "箱号", "回路编号", "Pn_kW", "Kd", "cosφ", "Ic_A", "来源通道", "依据说明"],
               calc)
     write_csv(d / "params.csv",
-              ["图号", "箱号", "型号", "级别", "Ie_A", "极数", "额定短时耐受Icw_kA",
+              ["图号", "箱号", "型号", "级别", "壳架_A", "Ie_A", "极数", "额定短时耐受Icw_kA",
                "短路接通能力Icm_kA", "短路保护", "过负荷保护动作", "上下级配合",
                "上级保护电器", "参数来源通道"],
               params or [])
@@ -614,25 +718,25 @@ def _c(dwg, box, name, ck, sw, extra=None) -> dict:
 
 
 def _base(d: Path) -> None:
-    """干净基线：PC 级 100A，Ic=60A（1.25×60=75≤100），Ikp=20kA/Icw=30kA，三源一致。"""
+    """干净基线：PC 级壳架160 / Ie=100b，Ic=60A（1.25×60=75≤100），Ikp=20kA/Icw=30kA，三源一致。"""
     circuits = [
-        _c("S-01", "AT1", "双电源切换箱", "进线", "ATSE-100A-4P/PC级"),
+        _c("S-01", "AT1", "双电源切换箱", "进线", "ATSE-160/100b-4P/PC级"),
         _c("S-01", "AT1", "双电源切换箱", "W1", "MCB-C16A/3P", {"负荷Pe_kW": "20"}),
     ]
     calc = [{"图号": "S-01", "箱号": "AT1", "回路编号": "进线", "Ic_A": "60",
              "来源通道": "负荷计算书P12", "依据说明": "Pn=90kW/Kd=0.9/cosφ=0.85"}]
-    params = [{"图号": "S-01", "箱号": "AT1", "型号": "ATSE-100A-4P/PC级", "级别": "PC级",
-               "Ie_A": "100", "极数": "4P", "额定短时耐受Icw_kA": "30",
+    params = [{"图号": "S-01", "箱号": "AT1", "型号": "ATSE-160/100b-4P/PC级", "级别": "PC级",
+               "壳架_A": "160", "Ie_A": "100", "极数": "4P", "额定短时耐受Icw_kA": "30",
                "短路接通能力Icm_kA": "50", "参数来源通道": "设计说明4.16条"}]
     three = [{"图号": "S-01", "箱号": "AT1", "来源通道": ch,
-              "型号": "ATSE-100A-4P/PC级", "级别": "PC级", "Ie_A": "100", "极数": "4P",
+              "型号": "ATSE-160/100b-4P/PC级", "级别": "PC级", "Ie_A": "100", "极数": "4P",
               "出处": f"{ch}-示例行"} for ch in THREE_SOURCES]
     extra = [{"图号": "S-01", "电箱编号": "AT1", "回路编号": "进线", "预期短路电流Ikp_kA": "20"}]
     write_fixture(d, circuits, calc, params, three, extra)
 
 
 def injection_test() -> int:
-    """四例注入 + 基线误报 0。返回 0 通过，1 失败。"""
+    """多组注入（含壳架—额定电流匹配）+ 基线误报 0。返回 0 通过，1 失败。"""
     checks = []
 
     with tempfile.TemporaryDirectory(prefix="atse_test_") as td:
@@ -645,8 +749,11 @@ def injection_test() -> int:
                   d / "params.csv", d / "three.csv")
         recs = load_csv(d / "out/ATSE-逐箱逐回路检查记录.csv")
         base_fail = sum(1 for r in recs if r["判定"] == "FAIL")
-        checks.append(("基线误报0", base_fail == 0 and cov["双电源箱总数"] == 1,
-                       f"FAIL={base_fail}, 箱数={cov['双电源箱总数']}"))
+        base_at06 = next(r for r in recs if r["规则编号"] == "AT06")
+        checks.append(("基线误报0（含AT06壳架160/100b通过）",
+                       base_fail == 0 and cov["双电源箱总数"] == 1 and base_at06["判定"] == "PASS"
+                       and base_at06["ATSE壳架_A"] == "160" and base_at06["ATSE_Ie_A"] == "100",
+                       f"FAIL={base_fail}, 箱数={cov['双电源箱总数']}, AT06={base_at06['判定']}"))
 
         # 例1 Ie 不足：Ic=80 → 1.25×80=100，但把 Ic 改 81 → 101.25>100
         d1 = root / "c1"
@@ -830,6 +937,68 @@ def injection_test() -> int:
                        len(probs) == 2 and [p["问题编号"] for p in probs] == ["AT-001", "AT-002"],
                        f"编号={[p['问题编号'] for p in probs]}"))
 
+        # 例11 壳架/额定电流成对写法：ATSE-100/63A 取 Ie=63 而非壳架100（Ic=60→1.25Ic=75>63 判 FAIL）
+        d11, c11 = mkcase("c11_frame_pair")
+        c11[0]["开关"] = "ATSE-100/63A-4P/PC级"
+        write_csv(d11 / "circuits.csv", list(c11[0]), c11)
+        params = load_csv(d11 / "params.csv")
+        params[0].update({"型号": "ATSE-100/63A-4P/PC级", "壳架_A": "100", "Ie_A": "63"})
+        write_csv(d11 / "params.csv", list(params[0]), params)
+        three = load_csv(d11 / "three.csv")
+        for r in three:
+            r["型号"] = "ATSE-100/63A-4P/PC级"; r["Ie_A"] = "63"
+        write_csv(d11 / "three.csv", list(three[0]), three)
+        r11 = {r["规则编号"]: r for r in go(d11)}
+        checks.append(("例11 壳架100/63成对写法不把壳架当Ie",
+                       r11["AT01"]["判定"] == "FAIL" and r11["AT01"]["ATSE_Ie_A"] == "63"
+                       and r11["AT06"]["判定"] == "PASS",
+                       f"AT01={r11['AT01']['判定']}(Ie={r11['AT01']['ATSE_Ie_A']}), AT06={r11['AT06']['判定']}"))
+
+        # 例12 壳架100 配 Ie=100 → AT06 FAIL（壳架100仅16~63）
+        d12, c12 = mkcase("c12_frame_mismatch")
+        c12[0]["开关"] = "ATSE-100A-4P/PC级"
+        write_csv(d12 / "circuits.csv", list(c12[0]), c12)
+        params = load_csv(d12 / "params.csv")
+        params[0].update({"型号": "ATSE-100A-4P/PC级", "壳架_A": "", "Ie_A": "100"})
+        write_csv(d12 / "params.csv", list(params[0]), params)
+        r12 = next(r for r in go(d12) if r["规则编号"] == "AT06")
+        checks.append(("例12 壳架100配Ie100判FAIL",
+                       r12["判定"] == "FAIL" and "16/20/25/32/40/50/63" in r12["缺项说明"],
+                       f"判定={r12['判定']}, 缺项={r12['缺项说明'][:80]}"))
+
+        # 例13 壳架250 配 Ie=160 判 FAIL；配 Ie=200 判 PASS
+        d13, c13 = mkcase("c13_frame250_bad")
+        c13[0]["开关"] = "ATSE-250/160A-4P/PC级"
+        write_csv(d13 / "circuits.csv", list(c13[0]), c13)
+        params = load_csv(d13 / "params.csv")
+        params[0].update({"型号": "ATSE-250/160A-4P/PC级", "壳架_A": "250", "Ie_A": "160"})
+        write_csv(d13 / "params.csv", list(params[0]), params)
+        r13 = next(r for r in go(d13) if r["规则编号"] == "AT06")
+        d13b, c13b = mkcase("c13b_frame250_ok")
+        c13b[0]["开关"] = "ATSE-250/200A-4P/PC级"
+        write_csv(d13b / "circuits.csv", list(c13b[0]), c13b)
+        params = load_csv(d13b / "params.csv")
+        params[0].update({"型号": "ATSE-250/200A-4P/PC级", "壳架_A": "250", "Ie_A": "200"})
+        write_csv(d13b / "params.csv", list(params[0]), params)
+        r13b = next(r for r in go(d13b) if r["规则编号"] == "AT06")
+        checks.append(("例13 壳架250电流档位校验",
+                       r13["判定"] == "FAIL" and "200/250" in r13["缺项说明"]
+                       and r13b["判定"] == "PASS",
+                       f"160A={r13['判定']}, 200A={r13b['判定']}"))
+
+        # 例14 仅壳架号无显式Ie → AT01/AT06 BLOCKED，不默认壳架号当Ie
+        d14, c14 = mkcase("c14_frame_only")
+        c14[0]["开关"] = "ATSE-100A-4P/PC级"
+        write_csv(d14 / "circuits.csv", list(c14[0]), c14)
+        params = load_csv(d14 / "params.csv")
+        params[0].update({"型号": "ATSE-100A-4P/PC级", "壳架_A": "", "Ie_A": ""})
+        write_csv(d14 / "params.csv", list(params[0]), params)
+        r14 = {r["规则编号"]: r for r in go(d14)}
+        checks.append(("例14 仅壳架号不默认当Ie",
+                       r14["AT01"]["判定"] == "BLOCKED" and "Ie" in r14["AT01"]["缺项说明"]
+                       and r14["AT06"]["判定"] == "BLOCKED" and "不以壳架号代替Ie" in r14["AT06"]["缺项说明"],
+                       f"AT01={r14['AT01']['判定']}, AT06={r14['AT06']['判定']}"))
+
     ok = all(c[1] for c in checks)
     for name, passed, info in checks:
         print(f"[{'PASS' if passed else 'FAIL'}] {name} :: {info}")
@@ -845,7 +1014,7 @@ def main(argv=None) -> int:
     ap.add_argument("--params", help="ATSE 参数 CSV（型号/级别/Ie/极数/耐受/保护/配合）")
     ap.add_argument("--three-source", help="系统图/设备选型表/设计说明三处出处 CSV")
     ap.add_argument("--out-dir", help="输出目录")
-    ap.add_argument("--self-test", "--injection-test", action="store_true", help="四例注入测试 + 基线误报0")
+    ap.add_argument("--self-test", "--injection-test", action="store_true", help="注入测试（含壳架—额定电流匹配）+ 基线误报0")
     a = ap.parse_args(argv)
     if a.self_test:
         return injection_test()

@@ -951,6 +951,48 @@ def check_muse_review_layer(root: Path, rep: Report) -> None:
             loc="scripts/build_*.py + references/新手入口-从DWG到出单.md + README.md + SKILL.md + meta.json")
 
 
+def check_atse_frame_layer(root: Path, rep: Report) -> None:
+    """AE 组：1.0.57 ATSE 壳架—额定电流对照表与 AT06。"""
+    def rd(rel: str) -> str:
+        p = root / rel
+        return p.read_text(encoding="utf-8") if p.is_file() else ""
+
+    atse = rd("scripts/atse_selection_check.py")
+    tbl = rd("references/data/ATSE-壳架额定电流对照.csv")
+    expected = {
+        "100": "16;20;25;32;40;50;63",
+        "160": "80b;100b;125b;160b",
+        "250": "200;250",
+        "630": "320;400;500;630",
+        "1250": "800;1000;1250",
+        "2000": "1600",
+        "3150": "2500;3150",
+    }
+    rows = {}
+    for line in tbl.splitlines()[1:]:
+        parts = line.split(",")
+        if len(parts) >= 2:
+            rows[parts[0].strip()] = parts[1].strip()
+    rep.add("AE", "壳架—额定电流对照表 7 档与使用者2026-12-25核定一致",
+            rows == expected, loc="references/data/ATSE-壳架额定电流对照.csv")
+    rep.add("AE", "AT06 壳架电流匹配 + 不把壳架号当Ie + fmt整数档位修复",
+            all(k in atse for k in ('"AT06": "壳架—额定电流匹配', "FRAME_TABLE_PATH",
+                                    "单数字{v:g}A命中壳架集合，不默认当Ie", "不以壳架号代替Ie",
+                                    "壳架{frame}可选额定电流仅", "if nd == 0:  # 整数档位",
+                                    "例11 壳架100/63成对写法不把壳架当Ie", "例12 壳架100配Ie100判FAIL",
+                                    "例13 壳架250电流档位校验", "例14 仅壳架号不默认当Ie")),
+            loc="scripts/atse_selection_check.py")
+    rep.add("AE", "AT06 文档/CI/CHANGELOG 同步",
+            all(k in rd("references/配电箱深度审查/06-ATSE选型检查.md")
+                for k in ("AT06", "壳架—额定电流对照表", "每箱 6 行", "十八组断言"))
+            and "AT06" in rd("references/配电箱深度审查/01-审查规则.md")
+            and "AT01~AT06" in rd("SKILL.md") and "ATSE 壳架—额定电流匹配（1.0.57）" in rd("README.md")
+            and "## 1.0.57" in rd("CHANGELOG.md")
+            and "1.0.57 十八组" in rd(".github/workflows/ci.yml")
+            and "ATSE 壳架—额定电流对照（1.0.57）" in rd("references/data/README.md"),
+            loc="SKILL.md + README.md + CHANGELOG.md + ci.yml + 06-ATSE选型检查.md + data/README.md")
+
+
 def check_f(root: Path, rep: Report, dates: list[date]) -> list[dict]:
     results = []
     for d in dates:
@@ -1623,6 +1665,7 @@ def main() -> int:
     check_titleblock_ext_layer(root, rep)
     check_atse_layer(root, rep)
     check_muse_review_layer(root, rep)
+    check_atse_frame_layer(root, rep)
     dates_results = check_f(root, rep, dates)
 
     if args.json:

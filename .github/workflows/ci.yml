@@ -80,7 +80,7 @@ jobs:
           python scripts/plan_grounding_solidify.py --self-test
           python scripts/plan_weak_solidify.py --self-test
 
-      - name: 5a7. ATSE 选型检查注入测试（1.0.56 十三组）
+      - name: 5a7. ATSE 选型检查注入测试（1.0.57 十八组，含壳架—额定电流匹配）
         run: python scripts/atse_selection_check.py --self-test
 
       - name: 5a8. 构建脚本只读自测（1.0.56，self-test 不改写仓库）
