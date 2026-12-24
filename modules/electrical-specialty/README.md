@@ -3,7 +3,7 @@
 ## 职责
 承载 9 个电气专业（供配电 / 照明含应急照明与疏散指示 / 消防配电 / 火灾自动报警 / 弱电智能化 / 防雷接地 / 人防 / 节能绿建 / 机电抗震）的规则包与审查执行口径：强条逐条、正推 12 组 131 项、反查 12 组 143 项、补充资料交叉审查、专业覆盖表。**专业是横向维度**，不写进正式意见单。
 
-阶段 5 将在本目录建 9 个专业子目录（`power-supply/` 等），每专业一份 README ＋ scope / applicability / checklist / defect-patterns / standards / evidence-requirements / test-cases。
+**阶段 5 已按「文档层，不重组目录」落地**：不建 9 个专业子目录、不迁移既有文件；9 份专业规则包 + 1 份总表映射生成在 `references/` 下（总表 `references/专业规则包-00-总表与规则归属映射.md`，分专业 `专业规则包-01-供配电.md` 至 `专业规则包-09-机电抗震.md`），每专业齐 7 节（scope / applicability / checklist / defect-patterns / standards / evidence-requirements / test-cases），唯一标识 Z01-01~Z12-11（131）、C01~C143（143）与强条索引 1~26 全保留；由 `scripts/build_profession_rulepacks.py`（`--check`）生成与校验。
 
 ## 输入
 - 适用检查项清单（641+26＋131＋143 等来源，带证据类型）
@@ -40,4 +40,6 @@ standards-engine（强条/证据类型/引用资格）、calculation-engine（�
 - `references/强条索引.md`（判定纪律与 26 项，standards-engine 协同）
 - `references/项目类型映射.md`（L0~L4 与 16 类矩阵）
 - `references/地方审查资料接入.md`、`references/校审提纲接入.md`、`references/规范组答疑与广东电缆防火规程.md`
+- `references/专业规则包-00-总表与规则归属映射.md` 及 `references/专业规则包-01-供配电.md` ~ `references/专业规则包-09-机电抗震.md`（阶段 5 九专业规则包，文档层）
+- `scripts/build_profession_rulepacks.py`（规则包与归属映射生成/校验）
 - `scripts/build_checklist_sheets.py`（逐条核查表由 report-engine 执行）

@@ -131,6 +131,13 @@ REQUIRED_FILES = [
     "assets/双通道冲突清单-模板.csv",
     "config/本地规范库路径.example.json", "examples/示例-反向检索回链.md",
     "examples/示例-审查意见单.md", "examples/示例-依据明细.md", "examples/README.md",
+    # 1.0.47 阶段 5 九专业规则包（文档层，不重组目录）
+    "references/专业规则包-00-总表与规则归属映射.md",
+    "references/专业规则包-01-供配电.md", "references/专业规则包-02-照明.md",
+    "references/专业规则包-03-消防配电.md", "references/专业规则包-04-火灾自动报警.md",
+    "references/专业规则包-05-弱电智能化.md", "references/专业规则包-06-防雷接地.md",
+    "references/专业规则包-07-人防.md", "references/专业规则包-08-节能绿建.md",
+    "references/专业规则包-09-机电抗震.md",
 ]
 
 # 必需依赖（缺任一则功能不可用，FAIL）；可选依赖（仅增强，WARN）

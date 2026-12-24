@@ -602,6 +602,48 @@ def check_sources(root: Path, rep: Report) -> None:
                 loc="scripts/build_scope.py", fix="检查源表是否被改动/表头是否变化导致解析为0")
 
 
+
+def check_phase5_layer(root: Path, rep: Report) -> None:
+    """W 组：阶段 5 九专业规则包（文档层，不重组目录）。"""
+    import re as _re
+    profs = [("01", "供配电"), ("02", "照明"), ("03", "消防配电"), ("04", "火灾自动报警"),
+             ("05", "弱电智能化"), ("06", "防雷接地"), ("07", "人防"), ("08", "节能绿建"), ("09", "机电抗震")]
+    docs = [(n, nm, root / f"references/专业规则包-{n}-{nm}.md") for n, nm in profs]
+    master = root / "references/专业规则包-00-总表与规则归属映射.md"
+    builder = root / "scripts/build_profession_rulepacks.py"
+
+    rep.add("W", "九专业规则包 9 份 + 总表映射 1 份 + 生成脚本齐全（文档层，不重组目录）",
+            master.is_file() and builder.is_file() and all(f.is_file() for _, _, f in docs),
+            f"缺 {[f.name for _, _, f in docs if not f.is_file()]}")
+    secs = ("## 1. scope", "## 2. applicability", "## 3. checklist",
+            "## 4. defect-patterns", "## 5. standards", "## 6. evidence-requirements", "## 7. test-cases")
+    bad_sec = [(nm, [x for x in secs if x not in f.read_text(encoding="utf-8")])
+               for _, nm, f in docs if f.is_file()]
+    rep.add("W", "9 专业每份齐 7 节（scope/applicability/checklist/defect-patterns/standards/evidence-requirements/test-cases）",
+            all(not miss for _, miss in bad_sec), f"缺节 {[(n, m) for n, m in bad_sec if m][:3]}")
+    mt = master.read_text(encoding="utf-8") if master.is_file() else ""
+    zids = _re.findall(r"^\| (Z\d\d-\d\d) \|", mt, _re.M)
+    cids = _re.findall(r"^\| (C\d{2,3}) \|", mt, _re.M)
+    rep.add("W", "规则归属映射保留 131 正推（Z01-01~Z12-11）+ 143 反查（C01~C143）+ 26 强条索引唯一标识",
+            len(zids) == 131 and len(set(zids)) == 131
+            and len(cids) == 143 and len(set(cids)) == 143
+            and cids[0] == "C01" and cids[-1] == "C143"
+            and "| 26 |" in mt,
+            f"Z={len(zids)} C={len(cids)}")
+    all_prof_text = "\n".join(f.read_text(encoding="utf-8") for _, _, f in docs if f.is_file())
+    rep.add("W", "不涉及专业标 N/A 并写理由、不判通过；六态与未覆盖≠符合、不拿文字冒充平面审查",
+            all(k in all_prof_text for k in ("`N/A`", "不判通过", "未覆盖 ≠ 符合", "不得用文字证据冒充平面审查",
+                                             "三闸门", "双通道"))
+            and "不重组目录" in mt,
+            loc="references/专业规则包-01~09 + 00")
+    rep.add("W", "模块索引/导航/README 登记阶段 5 九专业规则包与生成脚本",
+            all(k in (root / "modules/electrical-specialty/README.md").read_text(encoding="utf-8")
+                for k in ("专业规则包-00", "阶段 5", "不重组目录"))
+            and "专业规则包" in (root / "references/00-导航.md").read_text(encoding="utf-8")
+            and "1.0.47" in (root / "README.md").read_text(encoding="utf-8")
+            and "1.0.47" in (root / "CHANGELOG.md").read_text(encoding="utf-8"),
+            loc="modules/electrical-specialty/README.md + references/00-导航.md + README.md")
+
 def check_f(root: Path, rep: Report, dates: list[date]) -> list[dict]:
     results = []
     for d in dates:
@@ -1266,6 +1308,7 @@ def main() -> int:
     check_drawing_register_layer(root, rep)
     check_normalization_layer(root, rep)
     check_phase4_layer(root, rep)
+    check_phase5_layer(root, rep)
     dates_results = check_f(root, rep, dates)
 
     if args.json:

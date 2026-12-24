@@ -60,6 +60,9 @@ jobs:
           python scripts/lookup_19dx101.py wdz --section 16 --cores 5
           python scripts/panel_topology.py --self-test
 
+      - name: 5a4. 九专业规则包生成一致性（阶段 5）
+        run: python scripts/build_profession_rulepacks.py --check
+
       - name: 5b. 规范清单覆盖率（防遗漏）
         run: python scripts/check_spec_coverage.py
 
