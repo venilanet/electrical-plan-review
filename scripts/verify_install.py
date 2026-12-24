@@ -105,6 +105,8 @@ REQUIRED_FILES = [
     "references/data/19DX101-1/表6.56-电力电缆外径与截面积.csv",
     "references/data/19DX101-1/表6.43-电力电缆穿SC管最小管径.csv",
     "references/data/19DX101-1/表6.44-电力电缆穿PC管最小管径.csv",
+    # 1.0.43 阶段 4 补表：表9.3-16 WDZ-BYJ 穿管载流量
+    "references/data/19DX101-1/表9.3-16-电线穿管载流量及管径.csv",
     "benchmark/case-02-配电箱金标/答案集.csv",
     "benchmark/case-02-配电箱金标/说明.md",
     # 1.0.39 模块索引（逻辑分离，14 份模块说明）+ 双通道冲突清单模板

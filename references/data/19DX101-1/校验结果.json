@@ -9,7 +9,8 @@
     "WIRE_OD": 128,
     "CABLE_OD": 56,
     "SC": 84,
-    "PC": 42
+    "PC": 42,
+    "WDZ_CONDUIT": 64
   },
   "grid": {
     "BV": {
@@ -61,6 +62,11 @@
       "expected": 42,
       "actual": 42,
       "ok": true
+    },
+    "WDZ_CONDUIT": {
+      "expected": 64,
+      "actual": 64,
+      "ok": true
     }
   },
   "checks": {
@@ -110,6 +116,11 @@
       "detail": []
     },
     "PC_单调性": {
+      "passed": true,
+      "anomalies": 0,
+      "detail": []
+    },
+    "WDZ_CONDUIT_单调性": {
       "passed": true,
       "anomalies": 0,
       "detail": []

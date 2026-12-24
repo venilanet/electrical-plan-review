@@ -24,6 +24,7 @@ TABLES = {
     "CABLE_OD": "表6.56-电力电缆外径与截面积.csv",
     "SC": "表6.43-电力电缆穿SC管最小管径.csv",
     "PC": "表6.44-电力电缆穿PC管最小管径.csv",
+    "WDZ_CONDUIT": "表9.3-16-电线穿管载流量及管径.csv",
 }
 
 
@@ -151,6 +152,65 @@ def check_conduit(rows):
     return out
 
 
+def _plain_num(v):
+    """把 "(51)" 这类括号标注按 51 取数（原表 MT 最大规格标注）。"""
+    s = str(v).strip()
+    if s.startswith("(") and s.endswith(")"):
+        s = s[1:-1].strip()
+    return num(s)
+
+
+def check_wdz_conduit(rows):
+    """表9.3-16：截面↑载流量↑；温度↑载流量↓；根数↑载流量↓（二线≥三线≥四线）；
+    管径随截面不减（空白跳过，(51) 取 51）。"""
+    out = []
+    temps = ["载流量_25_A", "载流量_30_A", "载流量_35_A", "载流量_40_A"]
+    # 1) 截面↑载流量↑（按 根数×温度列）
+    for f in temps:
+        out += _issues_series(rows, ("每管根数",), f, "截面_mm2", "nondecreasing")
+    # 2) 温度↑载流量↓（逐行）
+    for r in rows:
+        vals = [(_plain_num(r[f]), f, r[f]) for f in temps]
+        vals = [v for v in vals if v[0] is not None]
+        for (v1, f1, s1), (v2, f2, s2) in zip(vals, vals[1:]):
+            if v2 > v1:
+                out.append({"group": (r["每管根数"], r["截面_mm2"]), "field": "载流量_温度",
+                            "x1": f1, "v1": s1, "x2": f2, "v2": s2, "want": "nonincreasing"})
+    # 3) 根数↑载流量↓：每管二线 ≥ 三线 ≥ 四线（同截面同温度）
+    order = ["每管二线靠墙", "每管三线靠墙", "每管四线靠墙"]
+    idx = {(r["每管根数"], r["截面_mm2"], f): _plain_num(r[f]) for r in rows for f in temps}
+    for sec in {r["截面_mm2"] for r in rows}:
+        for f in temps:
+            prev = None
+            for g in order:
+                v = idx.get((g, sec, f))
+                if v is None:
+                    continue
+                if prev is not None and v > prev[1]:
+                    out.append({"group": (sec, f), "field": "载流量_根数", "x1": prev[0], "v1": prev[1],
+                                "x2": g, "v2": v, "want": "nonincreasing"})
+                prev = (g, v)
+    # 4) 管径随截面不减
+    for col in ("管径1_SC_mm", "管径1_MT_mm", "管径2_SC_mm", "管径2_MT_mm"):
+        for g in ("每管二线靠墙", "每管三线靠墙", "每管四线靠墙", "每管五线靠墙或埋墙"):
+            sub = [r for r in rows if r["每管根数"] == g]
+            vals = [(_plain_num(r["截面_mm2"]), _plain_num(r[col]), str(r[col]).strip()) for r in sub]
+            vals = [v for v in vals if v[1] is not None and v[0] is not None]
+            vals.sort(key=lambda t: t[0])
+            for (x1, v1, s1), (x2, v2, s2) in zip(vals, vals[1:]):
+                if v2 < v1:
+                    out.append({"group": (g, col), "field": col, "x1": x1, "v1": s1, "x2": x2, "v2": s2,
+                                "want": "nondecreasing"})
+    # 5) 原表只有 (51) 一种括号标注
+    for r in rows:
+        for col in ("管径1_SC_mm", "管径1_MT_mm", "管径2_SC_mm", "管径2_MT_mm"):
+            v = str(r[col]).strip()
+            if "(" in v and v != "(51)":
+                out.append({"group": (r["每管根数"], r["截面_mm2"]), "field": col,
+                            "x1": "括号标注", "v1": "", "x2": v, "v2": v, "want": "only_(51)"})
+    return out
+
+
 def grid_completeness(data):
     """每表应有格数/行数（对照截图维度）。"""
     exp = {
@@ -164,6 +224,7 @@ def grid_completeness(data):
         "CABLE_OD": (14 * 4, len(data["CABLE_OD"])),
         "SC": (2 * 3 * 14, len(data["SC"])),
         "PC": (2 * 3 * 7, len(data["PC"])),
+        "WDZ_CONDUIT": (4 * 16, len(data["WDZ_CONDUIT"])),
     }
     return {k: {"expected": e[0], "actual": e[1], "ok": e[0] == e[1]} for k, e in exp.items()}
 
@@ -199,6 +260,7 @@ def validate(data):
         "CABLE_OD_单调性": check_cable_od(data["CABLE_OD"]),
         "SC_单调性": check_conduit(data["SC"]),
         "PC_单调性": check_conduit(data["PC"]),
+        "WDZ_CONDUIT_单调性": check_wdz_conduit(data["WDZ_CONDUIT"]),
     }
     grid = grid_completeness(data)
     known_all = []
@@ -273,6 +335,29 @@ def self_test():
         ok = False; print("[FAIL] 铜>铝 负例未检出")
     else:
         print("[PASS] 负例：铜芯≤铝芯 被检出")
+    # 表9.3-16 负例：温度↑载流量↑ + 根数↑载流量↑ + 管径随截面↓
+    w = []
+    for sec, amp in (("16", 96), ("25", 95)):
+        w.append({"每管根数": "每管二线靠墙", "截面_mm2": sec, "载流量_25_A": str(amp - 5),
+                  "载流量_30_A": str(amp), "载流量_35_A": str(amp - 2), "载流量_40_A": str(amp - 1),
+                  "管径1_SC_mm": "25", "管径1_MT_mm": "32", "管径2_SC_mm": "20", "管径2_MT_mm": "25"})
+    r = check_wdz_conduit(w)
+    if not any(x["field"] == "载流量_温度" for x in r):
+        ok = False; print("[FAIL] 表9.3-16 温度负例未检出")
+    else:
+        print("[PASS] 负例：表9.3-16 温度↑载流量↑ 被检出")
+    r = check_wdz_conduit([
+        {"每管根数": "每管二线靠墙", "截面_mm2": "16", "载流量_25_A": "80", "载流量_30_A": "78",
+         "载流量_35_A": "76", "载流量_40_A": "74", "管径1_SC_mm": "32", "管径1_MT_mm": "38",
+         "管径2_SC_mm": "25", "管径2_MT_mm": "32"},
+        {"每管根数": "每管二线靠墙", "截面_mm2": "25", "载流量_25_A": "120", "载流量_30_A": "118",
+         "载流量_35_A": "116", "载流量_40_A": "114", "管径1_SC_mm": "25", "管径1_MT_mm": "38",
+         "管径2_SC_mm": "25", "管径2_MT_mm": "32"},
+    ])
+    if not any(x["field"] == "管径1_SC_mm" for x in r):
+        ok = False; print("[FAIL] 表9.3-16 管径负例未检出")
+    else:
+        print("[PASS] 负例：表9.3-16 截面↑管径↓ 被检出")
     print("self-test:", "ALL PASS" if ok else "FAILED")
     return 0 if ok else 1
 

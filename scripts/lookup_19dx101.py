@@ -79,6 +79,7 @@ def tables():
             "CABLE_OD": _read("表6.56-电力电缆外径与截面积.csv"),
             "SC": _read("表6.43-电力电缆穿SC管最小管径.csv"),
             "PC": _read("表6.44-电力电缆穿PC管最小管径.csv"),
+            "WDZ_CONDUIT": _read("表9.3-16-电线穿管载流量及管径.csv"),
         }
     return _TABLES
 
@@ -122,14 +123,30 @@ def yjv3_ampacity(section, laying="空气中", temp=None, material="铜芯", mod
     inp = {"section": str(section), "laying": laying, "temp": t, "material": material, "model": model, "cores": cores,
            "temp_source": "默认35℃" if temp is None else "调用方给定"}
     notes = []
-    m = str(model).upper().replace(" ", "")
+    import re as _re
+    m_raw = str(model).upper().replace(" ", "").replace("-B1", "")
+    mm = _re.search(r"(YJLY|YJLV|YJY|YJV)$", m_raw)
+    if mm:
+        m = mm.group(1)
+    else:
+        m = m_raw
     if m in ("YJY", "YJLY"):
         notes.append("YJY 按 YJV 表（默认口径）" if m == "YJY" else "YJLY 按 YJLV 表（默认口径）")
         m = "YJV" if m == "YJY" else "YJLV"
     elif m not in ("YJV", "YJLV"):
-        return _blocked(f"型号 {model} 不在表6-9口径（YJV/YJLV/YJY/YJLY）；WDZ-YJY 等其它型号需另行给定口径", inp)
-    if int(cores) != 3:
-        return _blocked(f"表6-9仅三芯；{cores} 芯（含 4+1/5 芯/单芯）不得直接套用，需补四芯/五芯表或使用者另行给定口径", inp, notes)
+        return _blocked(f"型号 {model} 不在表6-9口径（YJV/YJLV/YJY/YJLY 及 WDZ/ZR/NH 等前缀型）；其它型号需另行给定口径", inp)
+    elif m_raw != m:
+        notes.append(f"型号 {model} 按 {m} 表（前缀 WDZ/ZR/NH 等不改变表6-9口径）")
+    ck = cores
+    ck_s = str(ck).strip().replace("芯", "")
+    if ck_s in ("4+1", "4x+1", "4+1芯"):
+        ck_s = "4+1"
+    if ck_s == "3":
+        pass
+    elif ck_s in ("4", "5", "4+1"):
+        notes.append(f"{ck_s} 芯按三芯表（使用者 2026-12-24 口径：4/5/4+1 芯电缆直接查表6-9 三芯同截面值）")
+    else:
+        return _blocked(f"表6-9 口径支持 3 芯及 4/5/4+1 芯按三芯表（使用者口径）；{cores} 芯（含单芯/2芯/3+1）不予套用", inp, notes)
     if t not in TEMPS:
         return _blocked(f"环境温度 {t}℃ 不在表6-9列（25/30/35/40℃）", inp, notes)
     lay = LAYING_ALIAS.get(str(laying).strip())
@@ -229,6 +246,97 @@ def ampacity_check(section, In, Ib=None, model="YJV", cores=3, material="铜芯"
     return {"status": verdict.startswith("PASS") and ("BLOCKED" if "BLOCKED" in verdict else "OK") or "OK",
             "verdict": verdict, "Iz": iz, "In": In_v, "Ib": Ib, "steps": steps, "inputs": inputs,
             "notes": ["载流量表已按环境温度列取值；修正链：Iz = 表载流量 × 多回路降低系数（0.72 默认或查表值）"]}
+
+
+# ---------------- 表9.3-16 WDZ-BYJ 90℃ 穿管载流量（敷设方式 B1） ----------------
+WDZ_CORE_GROUP = {3: "每管二线靠墙", 4: "每管三线靠墙", 5: "每管四线靠墙"}
+
+
+def _wdz_row(section, group):
+    for r in tables()["WDZ_CONDUIT"]:
+        if r["每管根数"] == group and _num(r["截面_mm2"]) == _num(section):
+            return r
+    return None
+
+
+def wdz_byj_ampacity(section, cores=3, temp=None):
+    """WDZ-BYJ（90℃交联聚乙烯绝缘电线）穿管载流量（表9.3-16 / B1）。
+
+    映射（使用者 2026-12-24 口径）：3 芯线按「每管二线」、5 芯线按「每管四线」查；
+    4 芯按「每管三线」（同原则：保护线不计带负荷根数）。每管五线原表无载流量列。
+    默认环境温度 35℃。
+    """
+    t = DEFAULTS["ambient_temp_C"] if temp is None else int(temp)
+    inp = {"section": str(section), "cores": str(cores), "temp": t,
+           "temp_source": "默认35℃" if temp is None else "调用方给定"}
+    try:
+        c = int(str(cores).replace("芯", "").strip())
+    except Exception:
+        return _blocked(f"芯数「{cores}」非整数；表9.3-16 仅提供 3/4/5 芯（有效负荷线）映射", inp)
+    group = WDZ_CORE_GROUP.get(c)
+    if group is None:
+        return _blocked(f"表9.3-16 每管根数映射仅有 3芯→每管二线 / 4芯→每管三线 / 5芯→每管四线（保护线不计）；{c} 芯不套用", inp)
+    if t not in TEMPS:
+        return _blocked(f"环境温度 {t}℃ 不在表9.3-16列（25/30/35/40℃）", inp)
+    if _num(section) is None:
+        return _blocked("截面非数值", inp)
+    r = _wdz_row(section, group)
+    if r is None:
+        return _blocked(f"表9.3-16 无此组合：{group} / 截面{section}mm²（表列 1.5~300mm²）", inp)
+    v = str(r[f"载流量_{t}_A"]).strip()
+    if v == "":
+        return _blocked(f"表9.3-16 原表空白：{group} / {section}mm² / {t}℃（四线列150mm²及以上、五线列无载流量）", inp)
+    notes = [f"映射：{c} 芯线按「{group}」查（保护线不计带负荷根数，使用者 2026-12-24 口径）",
+             "交联聚乙烯绝缘 90℃；敷设方式 B1；不得与 BV 70℃ 表6.1 混查",
+             "表号 表9.3-16；图集/页码待使用者确认（截图未完整显示）"]
+    coord = f"表9.3-16 {group} 截面{_fmt_sec(section)}mm² {t}℃"
+    return _ok(_num(v), "A", coord, inp, notes, f"表9.3-16（图集/页码待确认）")
+
+
+def wdz_byj_check(section, In, Ib=None, cores=3, temp=None, arrangement=None, circuits=None):
+    """WDZ-BYJ 穿管载流量校核链：Iz = 表9.3-16 载流量 × 多回路降低系数；Ib ≤ In ≤ Iz。"""
+    inputs = {"section": section, "In": In, "Ib": Ib, "cores": cores, "temp": temp,
+              "arrangement": arrangement, "circuits": circuits}
+    steps = []
+    r1 = wdz_byj_ampacity(section, cores=cores, temp=temp)
+    if r1["status"] != "OK":
+        return {"status": "BLOCKED", "stage": "查表载流量", "reason": r1["reason"], "inputs": inputs,
+                "steps": [{"step": 1, "name": "查表载流量", "status": "BLOCKED", "reason": r1["reason"]}],
+                "notes": r1.get("notes", [])}
+    t = DEFAULTS["ambient_temp_C"] if temp is None else int(temp)
+    steps.append({"step": 1, "name": "查表载流量", "input": {"截面": section, "芯数": cores, "环境温度": t},
+                  "coord": r1["coord"], "value": r1["value"], "unit": "A", "notes": r1["notes"]})
+    r2 = derate_factor(arrangement, circuits)
+    if r2["status"] != "OK":
+        return {"status": "BLOCKED", "stage": "多回路降低系数", "reason": r2["reason"], "inputs": inputs, "steps": steps}
+    k = r2["value"]
+    steps.append({"step": 2, "name": "多回路降低系数", "input": {"排列方式": arrangement, "回路数": circuits},
+                  "coord": r2["coord"], "value": k, "unit": "系数", "notes": r2["notes"]})
+    iz = round(r1["value"] * k, 2)
+    steps.append({"step": 3, "name": "校正后载流量", "formula": f"Iz = {r1['value']} × {k}", "value": iz, "unit": "A"})
+    try:
+        In_v = float(In)
+    except Exception:
+        return {"status": "BLOCKED", "stage": "整定电流", "reason": "In 非数值", "inputs": inputs, "steps": steps}
+    ok_in = In_v <= iz
+    steps.append({"step": 4, "name": "In ≤ Iz", "formula": f"{In_v} ≤ {iz}", "result": "PASS" if ok_in else "FAIL"})
+    verdict = "PASS" if ok_in else "FAIL"
+    if Ib is not None:
+        try:
+            Ib_v = float(Ib)
+        except Exception:
+            return {"status": "BLOCKED", "stage": "计算电流", "reason": "Ib 非数值", "inputs": inputs, "steps": steps}
+        ok_ib = Ib_v <= In_v
+        steps.append({"step": 5, "name": "Ib ≤ In", "formula": f"{Ib_v} ≤ {In_v}", "result": "PASS" if ok_ib else "FAIL"})
+        if not ok_ib:
+            verdict = "FAIL"
+    else:
+        steps.append({"step": 5, "name": "Ib ≤ In", "result": "BLOCKED", "reason": "未提供 Ib（计算电流），本条未验算"})
+        if verdict == "PASS":
+            verdict = "PASS(仅 In≤Iz，Ib 未验算)"
+    return {"status": verdict.startswith("PASS") and ("BLOCKED" if "BLOCKED" in verdict else "OK") or "OK",
+            "verdict": verdict, "Iz": iz, "In": In_v, "Ib": Ib, "steps": steps, "inputs": inputs,
+            "notes": ["表9.3-16 已按环境温度列取值；修正链：Iz = 穿管载流量 × 多回路降低系数（0.72 默认或查表值）"]}
 
 
 # ---------------- 表6.2 住宅需要系数 ----------------
@@ -374,9 +482,15 @@ def self_test():
     r = yjv3_ampacity(95, laying="空气中", material="铜芯", model="YJY")
     chk("YJY 95mm² 空气中 35℃ → 286A 且留痕", r["status"] == "OK" and r["value"] == 286 and any("YJY 按 YJV 表" in n for n in r["notes"]),
         f"{r.get('value')} {r.get('coord')}")
-    # 3. 四芯 BLOCKED
+    # 3. 4/5/4+1 芯按三芯表（使用者 2026-12-24 口径）
     r = yjv3_ampacity(120, laying="空气中", material="铜芯", model="YJY", cores=4)
-    chk("四芯 YJY 120mm² BLOCKED（表仅三芯）", r["status"] == "BLOCKED" and "三芯" in r["reason"])
+    chk("四芯 YJY 120mm² 按三芯表 = 332A 且留痕", r["status"] == "OK" and r["value"] == 332 and any("4 芯按三芯表" in n for n in r["notes"]), f"{r.get('value')} {r.get('notes')}")
+    r = yjv3_ampacity(120, laying="空气中", material="铜芯", model="WDZC-YJY", cores="4+1")
+    chk("WDZC-YJY 4+1 芯 120mm² → 按三芯表 332A（前缀/4+1 留痕）", r["status"] == "OK" and r["value"] == 332 and any("4+1 芯按三芯表" in n for n in r["notes"]), str(r.get("notes")))
+    r = yjv3_ampacity(16, laying="空气中", material="铜芯", model="YJY", cores=5)
+    chk("五芯 YJY 16mm² 按三芯表 = 96A", r["status"] == "OK" and r["value"] == 96)
+    r = yjv3_ampacity(16, laying="空气中", material="铜芯", model="YJY", cores=2)
+    chk("2 芯不在口径 → BLOCKED", r["status"] == "BLOCKED")
     # 4. WBZ-BYJ 不得套 BV
     r = bv_ampacity(4, conductors=3)
     chk("BV 表可查且提示 WDZ-BYJ 不得混查", r["status"] == "OK" and any("WDZ-BYJ" in n for n in r["notes"]))
@@ -401,8 +515,27 @@ def self_test():
     chk("校核链 FAIL（Ib 70 > In 63）", r["verdict"] == "FAIL")
     r = ampacity_check(16, In=63, Ib=45, model="YJV", cores=3, laying="空气中", material="铜芯", arrangement="单层直接固定在天花板下", circuits=3)
     chk("图纸注明排列/回路数时覆盖默认（0.72→0.72?）", r["Iz"] == round(96 * 0.72, 2), str(r["Iz"]))
-    r = ampacity_check(16, In=63, Ib=45, model="YJV", cores=4, laying="空气中", material="铜芯")
-    chk("校核链 四芯 BLOCKED", r["status"] == "BLOCKED")
+    r = ampacity_check(120, In=200, Ib=150, model="WDZC-YJY", cores="4+1", laying="空气中", material="铜芯")
+    chk("校核链 4+1 芯 WDZC-YJY 120：Iz=332×0.72=239.04 PASS", r.get("verdict", "").startswith("PASS") and r["Iz"] == 239.04, str(r.get("verdict")) + " Iz=" + str(r.get("Iz")))
+    # WDZ-BYJ 表9.3-16
+    r = wdz_byj_ampacity(16, cores=3)
+    chk("WDZ-BYJ 3芯 16mm² 默认35℃ = 96A（每管二线）", r["status"] == "OK" and r["value"] == 96 and "每管二线" in r["coord"], r.get("coord", r.get("reason")))
+    r = wdz_byj_ampacity(16, cores=5)
+    chk("WDZ-BYJ 5芯 16mm² → 每管四线 = 76A", r["status"] == "OK" and r["value"] == 76 and "每管四线" in r["coord"], r.get("coord", r.get("reason")))
+    r = wdz_byj_ampacity(2.5, cores=3, temp=40)
+    chk("WDZ-BYJ 3芯 2.5mm² 40℃覆盖 = 28A", r["status"] == "OK" and r["value"] == 28, r.get("coord", r.get("reason")))
+    r = wdz_byj_ampacity(16, cores=3, temp=45)
+    chk("WDZ-BYJ 45℃ 超表 BLOCKED", r["status"] == "BLOCKED")
+    r = wdz_byj_ampacity(150, cores=5)
+    chk("WDZ-BYJ 5芯 150mm² 原表空白 BLOCKED", r["status"] == "BLOCKED" and "空白" in r["reason"], r.get("reason", ""))
+    r = wdz_byj_ampacity(16, cores=2)
+    chk("WDZ-BYJ 2芯 无映射 BLOCKED", r["status"] == "BLOCKED")
+    r = wdz_byj_check(16, In=63, Ib=45, cores=3)
+    chk("WDZ-BYJ 校核链 96×0.72=69.12 → PASS(仅In≤Iz)", r["verdict"] == "PASS(仅 In≤Iz，Ib 未验算)" or r["verdict"].startswith("PASS") and r["Iz"] == 69.12, f"{r.get('verdict')} Iz={r.get('Iz')}")
+    r = wdz_byj_check(16, In=80, Ib=45, cores=3)
+    chk("WDZ-BYJ 校核链 In 80 > 69.12 → FAIL", r["verdict"] == "FAIL")
+    r = wdz_byj_check(2.5, In=25, cores=3)
+    chk("WDZ-BYJ 2.5mm² In25 > 30×0.72=21.6 → FAIL", r["verdict"] == "FAIL" and r["Iz"] == 21.6)
     r = ampacity_check(400, In=100, model="YJV", cores=3, laying="空气中")
     chk("截面超表 BLOCKED", r["status"] == "BLOCKED")
     # 7. 住宅需要系数
@@ -467,6 +600,7 @@ def main():
     p.add_argument("--pick"); p.add_argument("--reason")
     p = sub.add_parser("od"); p.add_argument("--model", required=True); p.add_argument("--section", required=True)
     p = sub.add_parser("wire-conduit")
+    p = sub.add_parser("wdz"); p.add_argument("--section", required=True); p.add_argument("--cores", type=int, default=3); p.add_argument("--temp", type=int)
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
     if a.self_test:
@@ -491,6 +625,8 @@ def main():
         res = cable_od(a.model, a.section)
     elif a.cmd == "wire-conduit":
         res = wire_conduit()
+    elif a.cmd == "wdz":
+        res = wdz_byj_ampacity(a.section, a.cores, a.temp)
     else:
         ap.print_help(); sys.exit(0)
     print(json.dumps(res, ensure_ascii=False, indent=2))

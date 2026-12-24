@@ -1,5 +1,25 @@
 # 更新日志
 
+## 1.0.43 · 阶段 4 补表重跑（表9.3-16 WDZ-BYJ 穿管载流量 / 4·5·4+1 芯按三芯表 / 117 回路重跑）
+
+> 基线 1.0.42（`8e1b428`）；按《阶段4补表重跑指令》（使用者 2026-12-24 口径）执行；不改其他已定版口径、不新增状态枚举。
+
+### 新表入库：表9.3-16（WDZ-BYJ 90℃ 电线穿管载流量及管径，B1）
+- `references/data/19DX101-1/表9.3-16-电线穿管载流量及管径.csv`：从使用者补图逐格转录 **64 行**（4 组：每管二线靠墙 / 三线靠墙 / 四线靠墙 / 五线靠墙或埋墙 × 16 截面 1.5~300mm²，前 3 组含 25/30/35/40℃ 载流量 + 管径1/管径2（SC/MT），五线组仅管径；括号 `(51)` 与空白如实保留）；列含表号/图集号/页码/型号/导体温度/敷设方式/根数/截面/载流量/管径/来源截图。**截图顶部表号与页脚被裁：图集号/页码标「待使用者确认」，不编造**；管径1/管径2 列头含义待确认。
+- `meta.json` 追加 `T9.3-16_WDZ_CONDUIT`（notes/bounds + `atlas_or_page_pending`）与 `supplement_2026_12_24`（新表 / 4·5·4+1 芯口径 / WDZ-BYJ 芯数映射 / 待确认项）；`missing_tables` 中表6.34/6.35 改记「指令称已提供但截图实际未到达，维持未入库」（不凭记忆补数）。
+- `validate_19dx101_tables.py`：新增 `check_wdz_conduit`（截面↑载流量↑、温度↑载流量↓、根数↑载流量↓ 二线≥三线≥四线、管径随截面不减、括号标注仅允许 `(51)`）；自测加温度/管径负例 → 11 表 1110 行、单调性 11 组异常 0、原表非单调 3 格单列、`--self-test` 8 项 ALL PASS。
+- `lookup_19dx101.py`：`yjv3_ampacity` 支持 4/5/4+1 芯按三芯表同截面值（留痕「{n} 芯按三芯表」），单芯/2 芯/3+1 仍 BLOCKED；型号前缀（WDZ/WDZC/WDZCN/ZR/NH、-B1）剔后缀识别后按 YJV 表并留痕；新增 `WDZ_CORE_GROUP`（3→每管二线靠墙、4→每管三线靠墙、5→每管四线靠墙）、`wdz_byj_ampacity`、`wdz_byj_check`（Iz=表值×0.72）与 CLI `wdz --section --cores --temp`；`--self-test` **46 项 ALL PASS**。
+
+### 项目A 117 条回路重跑（`07-…/阶段4-补表/项目A复核-补表重跑/`）
+- `recalc_circuits_19dx101.py` 重写：识别电缆/WDZ-BYJ/穿管/敷设标注 → 调对应查表函数并写查表坐标/表载流量/系数/Iz → 原因码 R1~R8/OK；新增 `新判FAIL清单.csv`、`判定变化明细.csv`；综合判定只在本次查表判出 PASS/FAIL 时更新，原 FAIL 保留并附链结果。
+- 结果：**能查表 88/117（占全部 75.2%，占非 N/A 89.8%）**；本次校核 PASS（仅 `In≤Iz`，Ib 未验算）83 / FAIL 5 / BLOCKED 10 / N/A 19；原因码 OK 88、R4 8、R5 19、R3 2；**新判 PASS 54、新判 FAIL 5**；综合判定 PASS 54 / FAIL 34 / BLOCKED 10 / N/A 19（判定变化 59 条）。
+- 新判 FAIL 5 条：`3APB1` 进线、`3APA1` 进线（`WDZC-YJY-4x185+1x95 MR WS` 4+1 芯按三芯表 437×0.72=314.64 < In315，差 0.36A）；`APE-T2` W1（`WDZC-BYJ-B1-5*16-JDG50-WS` 5 芯→四线 76×0.72=54.72 < In63）；`AT-JK` W1 ×2（`WDZC-BYJ-5x6-JDG32-CE/WS`、`WDZC-BYJ-B1-5x6-JDG25-WS` 5 芯→四线 41×0.72=29.52 < In32）。
+- 限制：原回路清单 `Ib` 列全空 → 仅验 `In≤Iz`；表6.34/6.35 补图未到达 → 电线穿管最小管径未判；金标 case-02 维持未锁定，不报召回率/误报率。
+
+### 文档与回归
+- 回写 `SKILL.md` 第 5 步、`README.md`、`references/19DX101-1查表与计算口径.md`、`references/data/19DX101-1/README.md`、`references/data/README.md`、`references/00-导航.md`、`references/配电箱深度审查/05-错漏检查清单与拓扑.md`；`consistency_check.py` V 组更新为 11 CSV/1110 行并新增 WDZ/芯数断言（仍 16 项）；`verify_install.py` 必交 152 → **153**；CI `5a3` 加 `lookup wdz` 冒烟。
+- 回归：validate 11 表异常 0 + 自测 8 项、lookup 自测 46 项、consistency 全绿 + 自测、verify_install 17/17、panel_topology/benchmark_eval/阶段 3 脚本自测全过；Actions 见对应 run。
+
 ## 1.0.42 · 阶段 4：配电箱深度审查补缺口（19DX101-1 查表 / 上下级拓扑 / 金标闸门）
 
 > 基线 1.0.41（`4835e3b`）；按《详细改造指令》第七节与《阶段4-计算依据补充指令》执行；不换解析器、不改已定版口径、不新增状态枚举。
