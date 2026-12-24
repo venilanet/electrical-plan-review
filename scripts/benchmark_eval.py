@@ -133,15 +133,117 @@ def evaluate(case: Path, result: Path | None) -> dict:
     }
 
 
+CHECKLIST_FIELDS = ["缺陷ID", "类型", "当前复核状态", "待人工核", "应归段", "当前依据规范", "当前依据条号",
+                    "位置与量化计数", "证据位置", "逐行核验动作", "依据问题/拍板选项", "锁定所需回填", "备注"]
+
+# 逐行核验动作与依据拍板选项（不新增数字，仅引用答案集已有字段；依据未核一律标待拍板）
+PER_ROW = {
+    "GS01": (
+        "逐行核 DS-02 电表箱 3AWA1/3AWA2/3AWB1 出线开关 63A 与电表 60A 标注及 29 条回路清单（12+9+8），核对回路清单 R06 与视觉疑似 DS-02-01",
+        "【需拍板】原引 GB 50096-2011 8.1.4 与「开关整定≤电表额定最大电流」弱关联；选项 A：改引 GB/T 17215 系列（须核原书条文号）；选项 B：按图内参数冲突归二段、条号填「—（无直接条号）」；选项 C：保留原引但须核原书确认关联",
+    ),
+    "GS02": (
+        "按 √3×0.38kV×cosφ 独立复算 APE-T2：Pn=20.0kW/Kd=1.00/cosφ=0.60 → Pc=20.0kW、Ic=50.5A；按图面 Pc=22.0kW 复算 Ic=55.7A，均≠标注 60.8A；核 3C4-S02 与 DS-03 坐标",
+        "GB 55015-2021 3.3.2 为负荷计算原则依据，须核原书确认引用资格；不改写复算数值",
+    ),
+    "GS03": (
+        "逐条核 APE-T2 与 AT-JK 各两条 W1 出线（共 4 条）及 DS-01 竖向干线未列 AL-RD；核电箱名称对照表与三处坐标",
+        "【需拍板】原引 GB 55024-2022 4.3.6 原文为短路保护，与编号重复/干线漏列无关；选项 A：改归三段、无直接条号；选项 B：拆为 3 个金标子项（会改变答案集行数与配比，须重跑生成）；选项 C：保留原引（不推荐，依据错配）",
+    ),
+    "GS04": (
+        "核 DS-T04/DS-T05 选型表 □=144、√=2、☑=0 与说明行「下文中 □ 为选中选项」，高倍渲染目视复核；保持量化计数同源",
+        "无直接条号属设计深度不足，不得为凑条号编造",
+    ),
+    "GS05": (
+        "核 DS-T05 技术要求第 2 条 GB17945-2010 与 DS-T01 1.5-41)、DS-T04 1.1 所列 GB 17945-2024 矛盾；核对主库替代关系（2025-05-01 实施）",
+        "写 GB 17945-2024 版本号、条号填「—（版本引用，非具体条号）」，不编造条号",
+    ),
+    "GS06": (
+        "核 DS-T06 图例字母 X 两义、LD 两行说明不同、属性 A 5 字母不符，及由此产生的 24 待确认/235 未识别",
+        "图例唯一性缺陷无直接条号，保持「—」",
+    ),
+    "GS07": (
+        "核 DS-02/03/04 底部说明编号 1~9 后跳至 12（各缺 10、11），核对视觉疑似 DS-02-03",
+        "表达不完整无直接条号，保持「—」",
+    ),
+    "GS08": (
+        "核 98 条回路明细缺 Kd/同时系数/cosφ/长度/环境温度/Iz/Ikp 的逐行标记，确认全部为资料不足而非设计错误",
+        "资料不足无直接条号，保持「—」；不得假设参数",
+    ),
+    "GS09": (
+        "核 AL1 12 处与住户内配电箱无同名系统图、说明 2.1「另见分册」及 1944 项范围受限声明；AL1 是否专业深化见 P-02",
+        "范围受限无直接条号，保持「—」；是否补正向金标取决于 P-02 人工确认",
+    ),
+    "GS10": (
+        "核 DS-02 住户内配电箱系统图 WL1~WL3 用途均标「预留顶层景观照明」与箱名/下方注记矛盾，核视觉疑似 DS-02-04",
+        "标注矛盾无直接条号，保持「—」",
+    ),
+    "GN01": (
+        "核 DS-02 图注「3APC1 配电总箱同 3APA1」及 DS-01 参数一致，确认撤回初判「3APC1 缺系统图」",
+        "负例命中即计负例误报，不改动负例口径",
+    ),
+    "GN02": (
+        "核设计说明 2.2-4 大空间由专业公司深化的界定，确认物管用房插座非本轮缺漏",
+        "负例命中即计负例误报，不改动负例口径",
+    ),
+    "GN03": (
+        "核 DS-02/03 注记「其余出线回路待二次装修后另行设计」，确认住宅户内末端非本轮缺漏",
+        "负例命中即计负例误报，不改动负例口径",
+    ),
+    "GN04": (
+        "核 DS-05 LC12 所在文字图层「门窗编号」，确认非配电箱标注",
+        "负例命中即计负例误报，不改动负例口径",
+    ),
+}
+
+
+def emit_checklist(case: Path) -> int:
+    ans = load_csv(case / "答案集.csv")
+    rows = []
+    for r in ans:
+        did = (r.get("缺陷ID") or "").strip()
+        action, issue = PER_ROW.get(did, ("逐行人工核实描述、位置、量化计数与证据位置", "依据未核，不得编造条号"))
+        rows.append({
+            "缺陷ID": did,
+            "类型": (r.get("缺陷类型") or "").strip(),
+            "当前复核状态": (r.get("复核状态") or "").strip(),
+            "待人工核": (r.get("待人工核") or "").strip(),
+            "应归段": (r.get("应归段") or "").strip(),
+            "当前依据规范": (r.get("依据规范") or "").strip(),
+            "当前依据条号": (r.get("依据条号") or "").strip(),
+            "位置与量化计数": f"{(r.get('位置') or '').strip()}；{(r.get('量化计数') or '').strip()}",
+            "证据位置": (r.get("证据位置") or "").strip(),
+            "逐行核验动作": action,
+            "依据问题/拍板选项": issue,
+            "锁定所需回填": "复核状态=已复核-人工；待人工核=否；依据拍板结论写入答案集备注与依据栏",
+            "备注": (r.get("备注") or "").strip(),
+        })
+    out = case / "14行逐行核清单.csv"
+    write_csv(out, CHECKLIST_FIELDS, rows)
+    print(f"已生成逐行核清单 {out}（{len(rows)} 行；未改动答案集，仍按金标闸门拒报召回率）")
+    return 0
+
+
+def write_csv(p: Path, fields: list[str], rows: list[dict]) -> None:
+    with open(p, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        for r in rows:
+            w.writerow({k: r.get(k, "") for k in fields})
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Benchmark 评测器（Recall/Precision/错归段/编造条号）")
     ap.add_argument("--case", type=Path, default=ROOT / "benchmark" / "case-01-住宅")
     ap.add_argument("--result", type=Path, help="审查结果CSV；缺省跑零审查基线")
+    ap.add_argument("--emit-checklist", action="store_true", help="生成金标逐行待核清单，不改答案集、不报召回率")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
     if not (args.case / "答案集.csv").is_file():
         print("答案集不存在：", args.case, file=sys.stderr)
         return 2
+    if args.emit_checklist:
+        return emit_checklist(args.case)
     d = evaluate(args.case, args.result)
     if args.json:
         print(json.dumps(d, ensure_ascii=False, indent=2))

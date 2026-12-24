@@ -167,6 +167,9 @@ REQUIRED_FILES = [
     "references/data/弱电平面固化-实测基准/弱电平面图错漏检查清单.csv",
     "references/data/弱电平面固化-实测基准/弱电平面固化-覆盖五数.json",
     "references/data/弱电平面固化-实测基准/空规则包与未覆盖专业边界清单.csv",
+    # 1.0.50 阶段 7 成果三件与质量闸门（benchmark 等金标）
+    "scripts/deliverable_gate.py", "references/成果三件与质量闸门.md",
+    "benchmark/case-02-配电箱金标/14行逐行核清单.csv",
 ]
 
 # 必需依赖（缺任一则功能不可用，FAIL）；可选依赖（仅增强，WARN）
@@ -357,9 +360,11 @@ def smoke() -> dict[str, bool | None]:
                                 ("供配电/消防配电固化自测", "plan_power_solidify.py", "--self-test"),
                                 ("防雷接地固化自测", "plan_grounding_solidify.py", "--self-test"),
                                 ("弱电与空规则包边界自测", "plan_weak_solidify.py", "--self-test"),
+                                ("成果三件与G15~G20闸门自测", "deliverable_gate.py", "--self-test"),
+                                ("金标case-02未锁定闸门", "benchmark_eval.py", "--case benchmark/case-02-配电箱金标"),
                                 ("证据类型标注校验", "tag_evidence_type.py", "--check")]:
             r3 = subprocess.run(
-                [sys.executable, str(SCRIPTS / script), arg],
+                [sys.executable, str(SCRIPTS / script)] + arg.split(),
                 capture_output=True, text=True, encoding="utf-8", errors="replace")
             out[nm] = r3.returncode == 0
             if not out[nm]:

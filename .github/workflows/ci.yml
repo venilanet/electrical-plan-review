@@ -98,6 +98,12 @@ jobs:
           python scripts/build_coverage_summary.py --ledger assets/审查执行台账-模板.csv --funnel .ci-scope --json .ci-cov.json
           test -s .ci-scope/检查项-规范映射.csv
 
+      - name: 5c4. 成果三件与 G15~G20 闸门自测 + 金标锁定闸门（阶段 7）
+        run: |
+          python scripts/deliverable_gate.py --self-test
+          python scripts/benchmark_eval.py --case benchmark/case-02-配电箱金标
+          test -s benchmark/case-02-配电箱金标/14行逐行核清单.csv
+
       - name: 5d. Benchmark 评测（零基线 + 确定性非零基线，每版必跑）
         run: |
           python scripts/benchmark_eval.py

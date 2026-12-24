@@ -772,6 +772,41 @@ def check_phase6_batches_layer(root: Path, rep: Report) -> None:
             f"未覆盖专业={[r['专业'] for r in er]}")
 
 
+def check_phase7_gate_layer(root: Path, rep: Report) -> None:
+    """Z 组：阶段 7 成果三件 + 统一问题模型 + G15~G20 闸门 + 金标锁定纪律。"""
+    import csv as _csv
+    gate = root / "scripts" / "deliverable_gate.py"
+    doc = root / "references" / "成果三件与质量闸门.md"
+    checklist = root / "benchmark" / "case-02-配电箱金标" / "14行逐行核清单.csv"
+    rep.add("Z", "阶段 7 成果三件与 G15~G20 闸门脚本/文档/金标 14 行清单齐全",
+            gate.is_file() and doc.is_file() and checklist.is_file()
+            and all(k in gate.read_text(encoding="utf-8") for k in
+                    ("MODEL_FIELDS", "G15", "G16", "G17", "G18", "G19", "G20")),
+            loc="scripts/deliverable_gate.py + references/成果三件与质量闸门.md")
+
+    with open(checklist, encoding="utf-8-sig", newline="") as f:
+        cl = list(_csv.DictReader(f)) if checklist.is_file() else []
+    ans = root / "benchmark" / "case-02-配电箱金标" / "答案集.csv"
+    with open(ans, encoding="utf-8-sig", newline="") as f:
+        ar = list(_csv.DictReader(f)) if ans.is_file() else []
+    rep.add("Z", "金标 case-02 14 行逐行核清单与答案集同源、未锁定（不报召回率）",
+            len(cl) == 14 and len(ar) == 14
+            and {r["缺陷ID"] for r in cl} == {r["缺陷ID"] for r in ar}
+            and all(r["复核状态"] == "待人工" and r["待人工核"] == "是" for r in ar)
+            and any(r["缺陷ID"] == "GS01" and "需拍板" in r["依据问题/拍板选项"] for r in cl)
+            and any(r["缺陷ID"] == "GS03" and "需拍板" in r["依据问题/拍板选项"] for r in cl),
+            f"逐行核清单={len(cl)} 行；答案集未锁定={len(ar)} 行")
+
+    doc_txt = doc.read_text(encoding="utf-8") if doc.is_file() else ""
+    rep.add("Z", "闸门纪律回写（存疑/BLOCKED 不得转 PASS、闸门不过不出单、G5 不掩盖、benchmark 等金标）",
+            all(s in doc_txt for s in ("存疑待核", "BLOCKED", "不得转 PASS", "闸门不过不出单",
+                                       "G5", "金标锁定前不跑两轮真实项目试运行"))
+            and "deliverable_gate.py" in (root / "SKILL.md").read_text(encoding="utf-8")
+            and "G15~G20" in (root / "README.md").read_text(encoding="utf-8")
+            and "1.0.50" in (root / "CHANGELOG.md").read_text(encoding="utf-8"),
+            loc="references/成果三件与质量闸门.md + SKILL.md + README.md + CHANGELOG.md")
+
+
 def check_f(root: Path, rep: Report, dates: list[date]) -> list[dict]:
     results = []
     for d in dates:
@@ -1439,6 +1474,7 @@ def main() -> int:
     check_phase5_layer(root, rep)
     check_phase6_layer(root, rep)
     check_phase6_batches_layer(root, rep)
+    check_phase7_gate_layer(root, rep)
     dates_results = check_f(root, rep, dates)
 
     if args.json:
