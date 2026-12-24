@@ -51,6 +51,13 @@ jobs:
           python scripts/render_std.py --self-test
           python scripts/evidence_split.py --self-test
 
+      - name: 5a3. 19DX101-1 表校验/查表/拓扑自测（阶段 4）
+        run: |
+          python scripts/validate_19dx101_tables.py
+          python scripts/validate_19dx101_tables.py --self-test
+          python scripts/lookup_19dx101.py --self-test
+          python scripts/panel_topology.py --self-test
+
       - name: 5b. 规范清单覆盖率（防遗漏）
         run: python scripts/check_spec_coverage.py
 

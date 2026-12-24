@@ -1041,6 +1041,157 @@ def check_normalization_layer(root: Path, rep: Report) -> None:
             loc="README.md", fix="补阶段 3 能力行与脚本清单")
 
 
+
+def check_phase4_layer(root: Path, rep: Report) -> None:
+    """1.0.42：阶段 4 配电箱深度审查补缺口（19DX101-1 表库/查表/复核/拓扑/金标闸门）。"""
+    data_dir = "references/data/19DX101-1"
+    csv_names = [
+        "表6.1-BV电线持续载流量.csv", "表6-9-YJV三芯电缆持续载流量.csv",
+        "表6.27-多回路降低系数.csv", "表6.2-住宅需要系数.csv",
+        "表7.2-电动机直接启动.csv", "表7.3-电机YΔ启动.csv",
+        "表6-39-电线外径与总截面积.csv", "表6.56-电力电缆外径与截面积.csv",
+        "表6.43-电力电缆穿SC管最小管径.csv", "表6.44-电力电缆穿PC管最小管径.csv",
+    ]
+    files = ["scripts/lookup_19dx101.py", "scripts/validate_19dx101_tables.py",
+             "scripts/recalc_circuits_19dx101.py", "scripts/panel_topology.py",
+             "references/19DX101-1查表与计算口径.md",
+             "references/配电箱深度审查/05-错漏检查清单与拓扑.md",
+             "benchmark/case-02-配电箱金标/答案集.csv",
+             "benchmark/case-02-配电箱金标/说明.md",
+             f"{data_dir}/meta.json", f"{data_dir}/校验结果.json", f"{data_dir}/README.md",
+             ] + [f"{data_dir}/{n}" for n in csv_names]
+    miss = [f for f in files if not (root / f).is_file()]
+    rep.add("V", "阶段 4 脚本/表库/文档/金标文件齐全（21 项：4 脚本 + 10 表 CSV + meta + 校验结果 + 2 文档 + 金标 2 件）",
+            not miss, f"缺 {miss[:4]}", loc="scripts/ + references/data/19DX101-1/ + benchmark/case-02-配电箱金标/",
+            fix="恢复阶段 4 新增脚本、19DX101-1 表库 10 份 CSV 与元数据、两份参考文档、金标答案集与说明")
+
+    # 1) 表库完整性：10 份 CSV / 10 个表段 / 1046 行
+    try:
+        chk = json.loads((root / f"{data_dir}/校验结果.json").read_text(encoding="utf-8"))
+        counts = chk.get("tables", {})
+        grid = chk.get("grid", {})
+        n_rows = sum(int(v) for v in counts.values())
+        rep.add("V", "19DX101-1 表库 10 份 CSV / 10 个表段 / 1046 行逐格转录到位",
+                len(counts) == 10 and n_rows == 1046
+                and all(grid[k]["ok"] is True and grid[k]["actual"] == grid[k]["expected"] == counts[k]
+                        for k in counts)
+                and all((root / f"{data_dir}/{n}").is_file() for n in csv_names),
+                f"表段 {len(counts)} / 行 {n_rows}（期望 1046）")
+        rep.add("V", "表库校验全通过（单调性 10 组 0 异常），原表非单调 3 格单列不混算",
+                chk.get("all_passed") is True and chk.get("total_anomalies") == 0
+                and len(chk.get("known_original_anomalies", [])) == 3
+                and all("截图复核" in k for k in chk.get("known_original_anomalies", [])),
+                f"all_passed={chk.get('all_passed')} 未解释异常={chk.get('total_anomalies')} "
+                f"原表非单调={len(chk.get('known_original_anomalies', []))}")
+    except Exception as exc:  # noqa: BLE001
+        rep.add("V", "19DX101-1 校验结果.json 可解析", False, f"{type(exc).__name__}: {exc}",
+                loc=f"{data_dir}/校验结果.json", fix="重跑 validate_19dx101_tables.py 生成校验结果")
+
+    # 2) meta.json 默认口径与边界登记
+    try:
+        meta = json.loads((root / f"{data_dir}/meta.json").read_text(encoding="utf-8"))
+        d = meta.get("defaults", {})
+        mt = meta.get("missing_tables", [])
+        miss_ids = {m.get("id") for m in mt}
+        rep.add("V", "meta.json 默认口径写死（35℃ / YJY 按 YJV / 多回路 0.72）且注明图纸另有规定以图纸为准",
+                d.get("ambient_temp_C") == 35 and d.get("yjy_maps_to_yjv") is True
+                and d.get("multicircuit_derate_default") == 0.72 and "以图纸为准" in json.dumps(d, ensure_ascii=False),
+                f"defaults={d}")
+        rep.add("V", "缺表与缺截图如实登记（表6.34/6.35 6-29、表6-9 截图未落盘）",
+                "T6.34_6.35_WIRE_CONDUIT" in miss_ids
+                and any("6-29" in json.dumps(m, ensure_ascii=False) for m in mt)
+                and len(meta.get("missing_screenshots", [])) >= 1
+                and "pink_flag_policy" in meta and len(meta.get("tables", [])) >= 8,
+                f"缺表 {sorted(miss_ids)}；缺截图 {len(meta.get('missing_screenshots', []))}")
+    except Exception as exc:  # noqa: BLE001
+        rep.add("V", "19DX101-1 meta.json 可解析", False, f"{type(exc).__name__}: {exc}",
+                loc=f"{data_dir}/meta.json", fix="重跑 build 脚本生成 meta.json")
+
+    # 3) 查表引擎口径与边界
+    lk = (root / "scripts/lookup_19dx101.py").read_text(encoding="utf-8")
+    rep.add("V", "lookup_19dx101.py 默认口径与查表/校核链实现完整（DEFAULTS/ampacity_check/需要系数需理由/缺表 BLOCKED）",
+            all(k in lk for k in ('"ambient_temp_C": 35', '"yjy_maps_to_yjv": True',
+                                  '"multicircuit_derate": 0.72', "def bv_ampacity", "def yjv3_ampacity",
+                                  "def derate_factor", "def ampacity_check", "def residential_kd",
+                                  "def cable_conduit", "def wire_conduit", "NEED_PICK", "BLOCKED",
+                                  "须注明理由", "--self-test")) and "0.72" in lk,
+            loc="scripts/lookup_19dx101.py", fix="恢复默认口径常量与查表/校核链函数")
+    rep.add("V", "查表边界写死（YJV 仅三芯 / BV 70℃ 与 WDZ-BYJ 90℃ 不混查 / 电线穿管缺表 BLOCKED）",
+            all(k in lk for k in ("表6-9仅三芯", "WDZ-BYJ 为 90℃绝缘，不得与 BV 70℃ 表混查",
+                                  "表6.34/表6.35", "BLOCKED")),
+            loc="scripts/lookup_19dx101.py", fix="保留三芯边界、70/90℃ 不混查与缺表拦截")
+
+    # 4) 表校验/复核/拓扑脚本
+    vt = (root / "scripts/validate_19dx101_tables.py").read_text(encoding="utf-8")
+    rep.add("V", "validate_19dx101_tables.py 含逐格完整性/单调性/原表非单调单列与负例自测",
+            all(k in vt for k in ("def grid_completeness", "KNOWN_ORIGINAL_ANOMALIES",
+                                  "def validate", "--self-test", "expected")),
+            loc="scripts/validate_19dx101_tables.py", fix="恢复表库校验脚本")
+    rc = (root / "scripts/recalc_circuits_19dx101.py").read_text(encoding="utf-8")
+    rep.add("V", "recalc_circuits_19dx101.py 逐回路复核留痕原因码且原判定不被静默覆盖（综合判定列）",
+            all(k in rc for k in ("REASON", "综合判定", "原因码", "建议补表", "默认口径", "argparse")),
+            loc="scripts/recalc_circuits_19dx101.py", fix="恢复真实回路复核脚本与综合判定列")
+    tp = (root / "scripts/panel_topology.py").read_text(encoding="utf-8")
+    rep.add("V", "panel_topology.py 上下级拓扑（边只来自回路去向、不猜连线；断链/双上级/重复编号/缺失编号列疑似待人工）",
+            all(k in tp for k in ("TOKEN_RE", "断链", "双上级", "重复回路编号", "无需图面连线", "待人工核",
+                                  "--self-test")) or all(k in tp for k in ("TOKEN_RE", "断链", "双上级",
+                                  "重复回路编号", "待人工核", "--self-test", "不猜")),
+            loc="scripts/panel_topology.py", fix="恢复拓扑脚本；异常清单须挂图号/回路号并标待人工核")
+
+    # 5) 金标锁定闸门
+    be = (root / "scripts/benchmark_eval.py").read_text(encoding="utf-8")
+    rep.add("V", "benchmark_eval.py 新增金标锁定闸门（未锁定不报召回率/误报率）",
+            all(k in be for k in ("_lock_gate", "未锁定", "不报告召回率", "答案集")),
+            loc="scripts/benchmark_eval.py", fix="恢复 _lock_gate：答案集未全部已复核则拒算召回率/误报率")
+    try:
+        ans_p = root / "benchmark/case-02-配电箱金标/答案集.csv"
+        rows = list(csv.DictReader(ans_p.read_text(encoding="utf-8-sig").splitlines()))
+        states = {r.get("复核状态", "") for r in rows}
+        manual = {r.get("待人工核", "") for r in rows}
+        banned = re.compile(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}|(?<!\d)1[3-9]\d{9}(?!\d)|[A-Za-z]:\\")
+        raw = ans_p.read_text(encoding="utf-8-sig")
+        note = (root / "benchmark/case-02-配电箱金标/说明.md").read_text(encoding="utf-8")
+        rep.add("V", "金标答案集 case-02 为 14 条待人工基线（正向 10 / 负例 4），说明文件注明脱敏代称且 0 敏感命中",
+                len(rows) == 14 and states == {"待人工"} and manual == {"是"}
+                and sum(1 for r in rows if not str(r.get("判定类型", "")).startswith("误报")) == 10
+                and sum(1 for r in rows if str(r.get("判定类型", "")).startswith("误报")) == 4
+                and "项目A（代称）" in note and "未锁定" in note
+                and not banned.search(raw) and not banned.search(note),
+                f"条数 {len(rows)} 复核状态 {states} 待人工核 {manual}")
+    except Exception as exc:  # noqa: BLE001
+        rep.add("V", "金标答案集 case-02 可解析", False, f"{type(exc).__name__}: {exc}",
+                loc="benchmark/case-02-配电箱金标/答案集.csv", fix="恢复金标答案集 14 行")
+
+    # 6) 文档回写
+    sk = (root / "SKILL.md").read_text(encoding="utf-8")
+    rep.add("V", "SKILL 第 5 步接入 19DX101-1 查表/上下级拓扑/错漏检查清单（panel-deep-audit）",
+            all(k in sk for k in ("panel_topology.py", "lookup_19dx101.py", "19DX101-1",
+                                  "错漏检查清单", "配电箱深度审查/05-错漏检查清单与拓扑.md")),
+            loc="SKILL.md", fix="第 5 步补 19DX101-1 查表、拓扑与错漏检查清单引用")
+    mr = (root / "modules/README.md").read_text(encoding="utf-8")
+    d6 = (root / "references/00-导航.md").read_text(encoding="utf-8")
+    rdm = (root / "references/data/README.md").read_text(encoding="utf-8")
+    rm = (root / "README.md").read_text(encoding="utf-8")
+    doc05 = (root / "references/配电箱深度审查/05-错漏检查清单与拓扑.md").read_text(encoding="utf-8")
+    doc_lk = (root / "references/19DX101-1查表与计算口径.md").read_text(encoding="utf-8")
+    rep.add("V", "模块索引/导航/data README/README 登记阶段 4 脚本与表库",
+            all(k in mr for k in ("lookup_19dx101.py", "validate_19dx101_tables.py",
+                                  "recalc_circuits_19dx101.py", "panel_topology.py"))
+            and "19DX101" in d6 and "19DX101-1" in rdm
+            and "19DX101" in rm and "1.0.42" in rm,
+            loc="modules/README.md + references/00-导航.md + references/data/README.md + README.md",
+            fix="回写阶段 4 脚本归属与能力行")
+    rep.add("V", "两份阶段 4 参考文档写明九项错漏检查与查表口径（含不猜连线/金标未锁定不报准确率）",
+            all(k in doc05 for k in ("上下级箱号对应", "回路编号", "开关整定与电缆截面", "负荷计算",
+                                     "备用回路", "消防回路独立性", "双电源切换",
+                                     "系统图与设计说明参数一致性", "标注缺失")),
+            loc="references/配电箱深度审查/05-错漏检查清单与拓扑.md",
+            fix="九项错漏检查逐项列表并挂图号/回路号")
+    rep.add("V", "查表口径文档写明默认口径、缺表拦截与真实回路复核结论（不凭记忆补数）",
+            all(k in doc_lk for k in ("35", "0.72", "YJY", "BLOCKED", "不猜", "表6.34", "桥架")),
+            loc="references/19DX101-1查表与计算口径.md", fix="补默认口径/缺表/纪律章节")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="P0 一致性自检（纯标准库）")
     ap.add_argument("--root", default=str(ROOT), help="技能包根目录")
@@ -1087,6 +1238,7 @@ def main() -> int:
     check_modules_layer(root, rep)
     check_drawing_register_layer(root, rep)
     check_normalization_layer(root, rep)
+    check_phase4_layer(root, rep)
     dates_results = check_f(root, rep, dates)
 
     if args.json:

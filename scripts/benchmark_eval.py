@@ -43,8 +43,30 @@ def load_known() -> set[str]:
     return codes
 
 
+def _lock_gate(case: Path, ans: list[dict]):
+    """金标闸门：答案集带 复核状态 列时，未全部「已复核-人工」且 待人工核=否 → 不报召回/误报。"""
+    if not ans or "复核状态" not in ans[0]:
+        return None
+    locked = [r for r in ans if r.get("复核状态", "").strip() == "已复核-人工" and r.get("待人工核", "").strip() == "否"]
+    if len(locked) == len(ans):
+        return None
+    return {
+        "案例": str(case.name),
+        "金标状态": "未锁定",
+        "总条数": len(ans),
+        "已锁定条数": len(locked),
+        "待人工条数": len(ans) - len(locked),
+        "说明": "答案集含 复核状态≠已复核-人工（或 待人工核≠否）的行：按纪律不计算、不报告召回率/误报率；请先人工核实锁定（见同目录 说明.md）。",
+        "配比(脚本生成)": {k: sum(1 for r in ans if r["缺陷类型"] == k) for k in sorted({r["缺陷类型"] for r in ans})},
+        "依据问题提示": "请同步核对 GS01/GS03 的依据引用与归类（见说明.md 第二节）",
+    }
+
+
 def evaluate(case: Path, result: Path | None) -> dict:
     ans = load_csv(case / "答案集.csv")
+    gate = _lock_gate(case, ans)
+    if gate is not None:
+        return gate
     truth = {r["缺陷ID"]: r for r in ans if r["缺陷类型"] != "负例"}
     negatives = {r["缺陷ID"]: r for r in ans if r["缺陷类型"] == "负例"}
     res = load_csv(result) if result and result.is_file() else []
@@ -127,6 +149,9 @@ def main() -> int:
         print("=== Benchmark 评测 ===")
         for k, v in d.items():
             print(f"  {k}: {v}")
+    if d.get("金标状态") == "未锁定":
+        print("金标未锁定：不报告召回率/误报率。", file=sys.stderr)
+        return 0
     return 0
 
 

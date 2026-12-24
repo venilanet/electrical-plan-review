@@ -1,0 +1,153 @@
+{
+  "tables": {
+    "BV": 256,
+    "YJV3": 384,
+    "DERATE": 48,
+    "KD": 7,
+    "M72": 24,
+    "M73": 17,
+    "WIRE_OD": 128,
+    "CABLE_OD": 56,
+    "SC": 84,
+    "PC": 42
+  },
+  "grid": {
+    "BV": {
+      "expected": 256,
+      "actual": 256,
+      "ok": true
+    },
+    "YJV3": {
+      "expected": 384,
+      "actual": 384,
+      "ok": true
+    },
+    "DERATE": {
+      "expected": 48,
+      "actual": 48,
+      "ok": true
+    },
+    "KD": {
+      "expected": 7,
+      "actual": 7,
+      "ok": true
+    },
+    "M72": {
+      "expected": 24,
+      "actual": 24,
+      "ok": true
+    },
+    "M73": {
+      "expected": 17,
+      "actual": 17,
+      "ok": true
+    },
+    "WIRE_OD": {
+      "expected": 128,
+      "actual": 128,
+      "ok": true
+    },
+    "CABLE_OD": {
+      "expected": 56,
+      "actual": 56,
+      "ok": true
+    },
+    "SC": {
+      "expected": 84,
+      "actual": 84,
+      "ok": true
+    },
+    "PC": {
+      "expected": 42,
+      "actual": 42,
+      "ok": true
+    }
+  },
+  "checks": {
+    "BV_单调性": {
+      "passed": true,
+      "anomalies": 0,
+      "detail": []
+    },
+    "YJV_单调性": {
+      "passed": true,
+      "anomalies": 0,
+      "detail": []
+    },
+    "DERATE_单调性": {
+      "passed": true,
+      "anomalies": 0,
+      "detail": []
+    },
+    "KD_分档": {
+      "passed": true,
+      "anomalies": 0,
+      "detail": []
+    },
+    "M72_单调性": {
+      "passed": true,
+      "anomalies": 0,
+      "detail": []
+    },
+    "M73_单调性": {
+      "passed": true,
+      "anomalies": 0,
+      "detail": []
+    },
+    "WIRE_OD_单调性": {
+      "passed": true,
+      "anomalies": 0,
+      "detail": []
+    },
+    "CABLE_OD_单调性": {
+      "passed": true,
+      "anomalies": 0,
+      "detail": []
+    },
+    "SC_单调性": {
+      "passed": true,
+      "anomalies": 0,
+      "detail": []
+    },
+    "PC_单调性": {
+      "passed": true,
+      "anomalies": 0,
+      "detail": []
+    }
+  },
+  "all_passed": true,
+  "total_anomalies": 0,
+  "known_original_anomalies": [
+    {
+      "group": [],
+      "x1": 22.0,
+      "v1": "387",
+      "x2": 30.0,
+      "v2": "382",
+      "want": "nondecreasing",
+      "field": "启动电流_A",
+      "截图复核": "表7.2 原表：22kW=387A、30kW=382A（非单调，已回看 05/01 截图确认，按原表如实保留）"
+    },
+    {
+      "group": [],
+      "x1": 22.0,
+      "v1": "387",
+      "x2": 30.0,
+      "v2": "382",
+      "want": "nondecreasing",
+      "field": "启动电流_A",
+      "截图复核": "表7.3 原表：22kW=387A、30kW=382A（非单调，已回看 02/03 截图确认）"
+    },
+    {
+      "group": [],
+      "x1": 250.0,
+      "v1": "500",
+      "x2": 315.0,
+      "v2": "400",
+      "want": "nondecreasing",
+      "field": "接触器_主电路_A",
+      "截图复核": "表7.3 原表：250kW=500A、315kW=400A（非单调，已回看 03 截图确认）"
+    }
+  ],
+  "data_dir": "references/data/19DX101-1"
+}

@@ -40,7 +40,7 @@ agent_created: true
 | cad-parser / render-engine | 需要解析或看图/裁切/渲染 | `maiyulao-cad`、`normalize_cad.py`、`completeness_report.py`、`render_std.py`、`render_vector_pdf.py` |
 | drawing-coordination | 收到平面图、需跨专业/跨图纸关联 | 0.6 数字化脚本链、对撞表 |
 | electrical-specialty | 9 专业逐组过强条、正推/反查/补充资料 | 见 `references/专业分类与强条审查.md` |
-| panel-deep-audit | 收到配电箱系统图（3c-2/3c-4 必做） | `extract_panel_circuits.py`、`check_panel_circuits.py`、`extract_panel_registry.py`、`check_panel_registry.py`、`panel_deep_audit.py` |
+| panel-deep-audit | 收到配电箱系统图（3c-2/3c-4 必做） | `extract_panel_circuits.py`、`check_panel_circuits.py`、`extract_panel_registry.py`、`check_panel_registry.py`、`panel_deep_audit.py`、`panel_topology.py`；查表用 `lookup_19dx101.py`（19DX101-1 数据在 `references/data/19DX101-1/`） |
 | evidence-engine | 台账、双通道、覆盖五数、证据三分离、G0~G14 | `project_audit.py`、`evidence_split.py`、`build_coverage_summary.py`、`visual_coverage_audit.py` |
 | report-engine | 归类/措辞/意见单/xlsx/人工核查清单 | `build_checklist_sheets.py`、`build_review_checklist.py`、`build_opinion_xlsx.py` |
 | calculation-engine / project-data | 数值复算、数据模型 | 见各共享模块 README |
@@ -79,6 +79,9 @@ agent_created: true
 - **3c-2 逐电箱逐回路**：`extract_panel_circuits.py` 候选（全部 `需核实=是`）→ 建 26 列 `配电系统图-电箱回路清单.csv`（每箱进线 1 行＋每条出线含备用 1 行）→ `check_panel_circuits.py` 跑 R01~R11 六态（判定只由脚本写；未给 Iz 一律 BLOCKED）→ G9。
 - **电箱名称三源对照**（系统图↔平面图↔竖向干线）：`extract_panel_registry.py` → `check_panel_registry.py` → 名称冲突/疑似漏箱；G10。
 - **3c-4 深度审查**：`panel_deep_audit.py` 九步（识别电箱→全回路参数→上下级树→逐回路独立复算→总负荷/进线→保护接地短路分断→跨图纸五要素→A~D 分级三态→报告），回路覆盖率 100%，禁止抽查；缺参=资料不足不判错；G13。
+- **上下级拓扑（1.0.42）**：`panel_topology.py --circuits <回路清单.csv> --out <目录>` → `拓扑边表.csv` / `拓扑异常清单.csv`（断链去向、双上级、重复/缺失回路编号、供电环；异常挂图号+回路编号，待人工核，不直接判 FAIL）/ `拓扑汇总.json`；拓扑只建清单，不替代视觉 V03。
+- **19DX101-1 查表与默认口径（1.0.42）**：`lookup_19dx101.py`（表6.1 BV / 6-9 YJV 三芯 / 6.27 降低系数 / 6.2 需要系数 / 7.2·7.3 电机 / 6-39·6.56 外径 / 6.43·6.44 穿管）；默认 **35℃ / YJY 按 YJV / 多回路 0.72**，图纸注明时覆盖并留痕；`Ib ≤ In ≤ Iz` 逐步留痕（输入/坐标/公式/结果）；表外或四芯/五芯/90℃BYJ/缺表（表6.34·6.35）一律 **BLOCKED 写明缺表**，不得凭记忆查载流量或套三芯表；真实回路逐条复核 `recalc_circuits_19dx101.py`；口径见 `references/19DX101-1查表与计算口径.md`。
+- **错漏检查清单**：九项（上下级箱号/编号重复缺失/开关与截面配合/负荷计算/备用/消防独立性/双电源/系统图与说明/标注矛盾）见 `references/配电箱深度审查/05-错漏检查清单与拓扑.md`，结论逐项挂图号+回路编号。
 
 ### 6. 跨图纸/跨专业关联
 3g 八类接口（建筑/结构/给排水/暖通/电梯/消防/工艺/光伏充电）＋消防联动因果矩阵；跨图纸五要素（编号↔负荷名称↔功率↔开关↔导线）；X01~X12；对撞项与 E01~E08 去重成一张表；缺他专业资料 → BLOCKED 写清缺什么；不把建筑/结构问题塞进电气意见单。
