@@ -396,34 +396,73 @@ def check_plan_evidence(rows: list[dict], rep: Report) -> None:
             "指纹确定/模板确定才可下确定性结论；待确认（几何相似/同形异义/旧属性辅助）判定说明须写「待确认」；未识别计未覆盖")
 
 
-def check_plan_channel(rows: list[dict], rep: "Report") -> None:
-    """G12：双通道分工闸门（1.0.33）。
+CHANNEL_ENUM = {"程序", "视觉", "双通道一致", "冲突待裁决", "人工裁决"}
 
-    分工铁律（使用者 2026-12-21 定）：
-    1. 存在性、数量、坐标、间距：图元数据通道说了算；视觉计数只作粗筛，不进台账、不进意见单。
-    2. 语义疑似：视觉只提线索，须经数据复核或人工确认后才可成结论。
-    3. 视觉结论永不单独判 PASS。
-    4. 结论来源标注：台账 `结论来源` 列（数据 / 视觉线索经数据复核 / 视觉线索经人工确认）；
-       来源含视觉且未经复核的条目状态不得为 PASS/FAIL；出现「视觉粗数」列且有值即拦截
-       （视觉计数不进台账）。无 `结论来源` 列时兼容旧台账（仅查「视觉粗数」）。
+
+def check_plan_channel(rows: list[dict], rep: "Report") -> None:
+    """G12：双通道校验闸门（1.0.39 新口径 + 1.0.33 旧口径兼容）。
+
+    新口径（使用者 2026-12-24 定，取代「数据说了算、视觉只提线索」）：
+    1. 程序与视觉互相校验；一致 → 可成结论（来源通道=双通道一致）；冲突 → 一律待裁决。
+    2. 冲突未裁决：状态只能是 BLOCKED（判定说明写「冲突待裁决」）或 NOT_RUN，**不得判 PASS/FAIL**。
+    3. `来源通道` ∈ 程序 / 视觉 / 双通道一致 / 冲突待裁决 / 人工裁决；`视觉`、`冲突待裁决` 不得 PASS/FAIL。
+    4. 每条 PASS/FAIL 必须标来源通道（存在 `来源通道` 列时）；视觉粗数不进台账。
+    5. 旧产物不重标：无 `来源通道` 列时沿用旧 `结论来源` 校验（来源含视觉未复核不得 PASS/FAIL）。
     """
     bad_src, vis_cnt = [], []
+    bad_channel, bad_chan_state, bad_conflict, no_channel, bad_consistent = [], [], [], [], []
+    has_channel = bool(rows) and "来源通道" in rows[0]
     for i, r in enumerate(rows):
         st = (r.get("状态", "") or "").strip()
         src = (r.get("结论来源", "") or "").strip()
+        why = (r.get("判定说明", "") or "")
+        # 旧口径（旧产物/旧字段）保留拦截
         if ("视觉" in src and "经数据复核" not in src and "经人工确认" not in src
                 and st in ("PASS", "FAIL")):
             bad_src.append((i + 2, r.get("检查项ID"), src, st))
+        if has_channel:
+            ch = (r.get("来源通道", "") or "").strip()
+            if ch and ch not in CHANNEL_ENUM:
+                bad_channel.append((i + 2, r.get("检查项ID"), ch))
+            if st in ("PASS", "FAIL") and not ch:
+                no_channel.append((i + 2, r.get("检查项ID"), st))
+            if ch in ("视觉", "冲突待裁决") and st in ("PASS", "FAIL"):
+                bad_chan_state.append((i + 2, r.get("检查项ID"), ch, st))
+            if ch == "冲突待裁决":
+                reasons = []
+                if st not in ("BLOCKED", "NOT_RUN"):
+                    reasons.append(f"状态={st}，只允许 BLOCKED/NOT_RUN")
+                if "冲突待裁决" not in why:
+                    reasons.append("判定说明未写「冲突待裁决」")
+                if reasons:
+                    bad_conflict.append((i + 2, r.get("检查项ID"), "；".join(reasons)))
+            if ch == "双通道一致" and st in ("PASS", "FAIL") and ("冲突" in why or "待裁决" in why):
+                bad_consistent.append((i + 2, r.get("检查项ID"), "双通道一致却写冲突/待裁决"))
     if rows and "视觉粗数" in rows[0]:
         for i, r in enumerate(rows):
             if (r.get("视觉粗数", "") or "").strip():
                 vis_cnt.append((i + 2, r.get("检查项ID"), r.get("视觉粗数", "")))
+    rep.add("G12", "来源通道取值合法（新口径枚举）", not bad_channel,
+            f"违规 {len(bad_channel)} 条：{bad_channel[:5]}",
+            "来源通道填 程序/视觉/双通道一致/冲突待裁决/人工裁决")
+    rep.add("G12", "PASS/FAIL 必标来源通道（新口径）", not no_channel,
+            f"缺标 {len(no_channel)} 条：{no_channel[:5]}",
+            "每条结论台账标来源通道；旧产物不重标的历史台账可不含该列")
+    rep.add("G12", "视觉/冲突待裁决不得判PASS/FAIL（新口径）", not bad_chan_state,
+            f"违规 {len(bad_chan_state)} 条：{bad_chan_state[:5]}",
+            "两通道一致才可成结论（来源通道=双通道一致）；冲突一律 BLOCKED 待裁决，裁决后=人工裁决")
+    rep.add("G12", "冲突待裁决只允许BLOCKED/NOT_RUN且写明冲突待裁决", not bad_conflict,
+            f"违规 {len(bad_conflict)} 条：{bad_conflict[:5]}",
+            "冲突未裁决：状态=BLOCKED（存疑待核），判定说明写「冲突待裁决」；裁决后才可按裁决置状态")
+    rep.add("G12", "双通道一致条目不得写冲突/待裁决", not bad_consistent,
+            f"违规 {len(bad_consistent)} 条：{bad_consistent[:5]}",
+            "双通道一致=可成结论；有冲突就改「冲突待裁决」并置 BLOCKED")
     rep.add("G12", "视觉来源未经复核不得判PASS/FAIL", not bad_src,
             f"违规 {len(bad_src)} 条：{bad_src[:5]}",
             "结论来源填 视觉线索经数据复核 / 视觉线索经人工确认 后才可 PASS/FAIL；否则改 BLOCKED/待确认")
     rep.add("G12", "视觉计数不进台账（视觉粗数列不得有值）", not vis_cnt,
             f"违规 {len(vis_cnt)} 条：{vis_cnt[:5]}",
-            "存在性/数量/坐标/间距以图元数据通道为准；视觉粗数只进 视觉疑似清单，不进台账")
+            "视觉粗数只进 视觉疑似清单，不进台账；数值结论以程序精确数为准，冲突走冲突待裁决")
 
 
 def audit(project: Path, full: bool = False) -> Report:
@@ -828,8 +867,8 @@ def self_test() -> int:
             (project / "依据明细.md").write_text(detail_text, encoding="utf-8")
 
     header = "检查项ID,来源,专业,规范依据,图号,页码,图面位置,识别到的实际内容,状态,判定说明,缺资料或无法识别原因,不适用理由,需人工复核,关联意见编号\n"
-    good_row = "A001,正推120,供配电,GB 55024-2022 4.1.3,DS-01,3,右下,发电机容量100kW,PASS,符合,,,是,一-1\n"
-    scope = "检查项ID,来源,适用条件\nA001,正推120,供配电\n"
+    good_row = "A001,正推131,供配电,GB 55024-2022 4.1.3,DS-01,3,右下,发电机容量100kW,PASS,符合,,,是,一-1\n"
+    scope = "检查项ID,来源,适用条件\nA001,正推131,供配电\n"
 
     with tempfile.TemporaryDirectory() as td:
         t = Path(td)
@@ -845,8 +884,8 @@ def self_test() -> int:
             failures += 1
         # 负例1：适用项 A002 状态为 NOT_RUN（未执行）
         p2 = t / "neg1"
-        mk(p2, header + good_row + "A002,正推120,照明,GB 55024-2022 4.5.5,,,,,NOT_RUN,未执行,,,是,\n",
-           scope + "A002,正推120,照明\n")
+        mk(p2, header + good_row + "A002,正推131,照明,GB 55024-2022 4.5.5,,,,,NOT_RUN,未执行,,,是,\n",
+           scope + "A002,正推131,照明\n")
         r2 = audit(p2)
         g5_notrun = [x for x in r2.errors if x["gate"] == "G5" and "NOT_RUN" in x["name"]]
         ok = bool(g5_notrun)
@@ -919,9 +958,9 @@ def self_test() -> int:
                     "| 一 | 违反建设工程强制性条文 | | |\n"
                     "| 1 | 图号：DS-01 容量不足 | | |\n")
         multi = (header
-                 + "C001,正推120,供配电,GB 55024-2022 4.1.3,DS-01,3,右下,容量不足,FAIL,不符合,,,是,一-1\n"
+                 + "C001,正推131,供配电,GB 55024-2022 4.1.3,DS-01,3,右下,容量不足,FAIL,不符合,,,是,一-1\n"
                  + "C002,校审提纲,供配电,GB 55024-2022 4.1.3,DS-01,3,右下,同问题,FAIL,不符合,,,是,一-1\n")
-        mk(p7, multi, "检查项ID,来源,适用条件\nC001,正推120,供配电\nC002,校审提纲,供配电\n", opinion2)
+        mk(p7, multi, "检查项ID,来源,适用条件\nC001,正推131,供配电\nC002,校审提纲,供配电\n", opinion2)
         r7 = audit(p7, full=True)
         g6_orphan = [x for x in r7.errors if x["gate"] == "G6" and "编号不存在" in x["name"]]
         ok = not g6_orphan
@@ -1119,6 +1158,66 @@ def self_test() -> int:
         g12e = [x for x in r25.errors if x["gate"] == "G12" and "视觉粗数" in x["name"]]
         ok = bool(g12e)
         print(f"[{'PASS' if ok else 'FAIL'}] 负例·视觉粗数进台账被拦：{len(g12e)} 错误")
+        if not ok:
+            failures += 1
+        # G12 新口径（1.0.39）：来源通道字段；一致/人工裁决可判，冲突未裁决不得 PASS/FAIL
+        g12_h2 = g12_h.rstrip("\n") + ",来源通道\n"
+        p26 = t / "g12c_pos_consistent"; mk(p26, g12_h2 + p_ok[:-1] + ",,,双通道一致\n", p_scope)
+        r26 = audit(p26)
+        g12e = [x for x in r26.errors if x["gate"] == "G12"]
+        ok = not g12e
+        print(f"[{'PASS' if ok else 'FAIL'}] 正例·双通道一致判FAIL过G12：{len(g12e)} 错误")
+        if not ok:
+            for x in g12e:
+                print("   ", x["gate"], x["name"], x["detail"])
+            failures += 1
+        p27 = t / "g12c_pos_ruled"; mk(p27, g12_h2 + p_ok[:-1] + ",,,人工裁决\n", p_scope)
+        r27 = audit(p27)
+        g12e = [x for x in r27.errors if x["gate"] == "G12"]
+        ok = not g12e
+        print(f"[{'PASS' if ok else 'FAIL'}] 正例·人工裁决判FAIL过G12：{len(g12e)} 错误")
+        if not ok:
+            for x in g12e:
+                print("   ", x["gate"], x["name"], x["detail"])
+            failures += 1
+        ok_blocked = p_ok.replace(",FAIL,不符合,,,", ",BLOCKED,冲突待裁决,视觉见2只与程序0只冲突,,", 1)
+        p28 = t / "g12c_pos_pending"; mk(p28, g12_h2 + ok_blocked[:-1] + ",,,冲突待裁决\n", p_scope)
+        r28 = audit(p28)
+        g12e = [x for x in r28.errors if x["gate"] == "G12"]
+        ok = not g12e
+        print(f"[{'PASS' if ok else 'FAIL'}] 正例·冲突待裁决+BLOCKED过G12：{len(g12e)} 错误")
+        if not ok:
+            for x in g12e:
+                print("   ", x["gate"], x["name"], x["detail"])
+            failures += 1
+        p29 = t / "g12c_neg_conflict_fail"; mk(p29, g12_h2 + p_ok[:-1] + ",,,冲突待裁决\n", p_scope)
+        r29 = audit(p29)
+        g12e = [x for x in r29.errors if x["gate"] == "G12" and "PASS/FAIL" in x["name"]]
+        ok = bool(g12e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·冲突待裁决仍判FAIL被拦：{len(g12e)} 错误")
+        if not ok:
+            failures += 1
+        p30 = t / "g12c_neg_vision"; mk(p30, g12_h2 + p_ok[:-1] + ",,,视觉\n", p_scope)
+        r30 = audit(p30)
+        g12e = [x for x in r30.errors if x["gate"] == "G12" and "PASS/FAIL" in x["name"]]
+        ok = bool(g12e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·来源通道=视觉单独判FAIL被拦：{len(g12e)} 错误")
+        if not ok:
+            failures += 1
+        p31 = t / "g12c_neg_pending_no_note"
+        ok_blocked2 = p_ok.replace(",FAIL,不符合,,,", ",BLOCKED,待补资料,,,", 1)
+        mk(p31, g12_h2 + ok_blocked2[:-1] + ",,,冲突待裁决\n", p_scope)
+        r31 = audit(p31)
+        g12e = [x for x in r31.errors if x["gate"] == "G12" and "BLOCKED" in x["name"]]
+        ok = bool(g12e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·冲突待裁决未写「冲突待裁决」被拦：{len(g12e)} 错误")
+        if not ok:
+            failures += 1
+        p32 = t / "g12c_neg_value"; mk(p32, g12_h2 + p_ok[:-1] + ",,,视觉复核后\n", p_scope)
+        r32 = audit(p32)
+        g12e = [x for x in r32.errors if x["gate"] == "G12" and "取值合法" in x["name"]]
+        ok = bool(g12e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·来源通道非法取值被拦：{len(g12e)} 错误")
         if not ok:
             failures += 1
         # G13：配电箱深度审查（3c-4；正例 / 缺汇总 / D级写违反强条+资料不足判确定错误）

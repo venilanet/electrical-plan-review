@@ -593,7 +593,7 @@ def check_sources(root: Path, rep: Report) -> None:
     cnt: dict[str, int] = {}
     for r in rows:
         cnt[r.get("来源", "")] = cnt.get(r.get("来源", ""), 0) + 1
-    EXPECT = {"强条索引26项": (26, 26), "正推细化表": (120, None),
+    EXPECT = {"强条索引26项": (26, 26), "正推细化表": (131, 131),
               "常见问题反查143": (143, 143), "强条条文库": (641, 641)}
     for src, (lo, hi) in EXPECT.items():
         n = cnt.get(src, 0)
@@ -860,6 +860,77 @@ def check_plan_layer(root: Path, rep: Report) -> None:
             "", fix="补 SKILL 0.6/3c-3 与 references/平面图审查.md")
 
 
+# ---------------------------------------------------------------- R 模块索引与总控瘦身（1.0.39 阶段 1）
+def check_modules_layer(root: Path, rep: Report) -> None:
+    """1.0.39：modules/ 14 份模块说明 + SKILL 瘦身与统一工作流 + 双通道新口径回写。"""
+    mods = [
+        "modules/README.md",
+        "modules/drawing-register/README.md",
+        "modules/electrical-specialty/README.md",
+        "modules/panel-deep-audit/README.md",
+        "modules/drawing-coordination/README.md",
+        "modules/shared/cad-parser/README.md",
+        "modules/shared/drawing-registry/README.md",
+        "modules/shared/project-data/README.md",
+        "modules/shared/render-engine/README.md",
+        "modules/shared/calculation-engine/README.md",
+        "modules/shared/standards-engine/README.md",
+        "modules/shared/evidence-engine/README.md",
+        "modules/shared/report-engine/README.md",
+        "modules/tests/README.md",
+    ]
+    miss = [m for m in mods if not (root / m).is_file()]
+    rep.add("R", "modules/ 14 份模块说明齐全（索引 1＋业务 4＋共享 8＋tests 1）", not miss,
+            f"缺 {len(miss)} 份：{miss[:4]}", loc="modules/", fix="恢复 modules/ 下各模块 README.md")
+    need = ("职责", "输入", "输出", "依赖", "调用条件", "禁止事项", "完成判定", "现有文件归属")
+    incomplete = []
+    for m in mods:
+        p = root / m
+        if p.is_file():
+            t = p.read_text(encoding="utf-8")
+            lack = [k for k in need if f"## {k}" not in t]
+            if m == "modules/README.md":
+                lack = [k for k in ("模块总表", "统一工作流", "现有文件归属") if k not in t]
+            if lack:
+                incomplete.append(f"{m} 缺 {lack}")
+    rep.add("R", "每份模块说明含 职责/输入/输出/依赖/调用条件/禁止事项/完成判定/现有文件归属",
+            not incomplete, "; ".join(incomplete[:4]), loc="modules/", fix="补齐模块 README 固定 8 节")
+
+    sk = (root / "SKILL.md").read_text(encoding="utf-8")
+    order = ["图纸注册", "适用清单生成", "数字化前置", "分专业审查", "配电箱深度审查",
+             "跨图纸/跨专业关联", "双通道校验与冲突清单", "台账对账与覆盖五数", "意见单生成", "质量闸门"]
+    rep.add("R", "SKILL.md 统一工作流写死 10 步顺序",
+            all(k in sk for k in order) and "modules/README.md" in sk,
+            f"缺步骤 {[k for k in order if k not in sk]}", loc="SKILL.md",
+            fix="按 图纸注册→适用清单→数字化→分专业→配电箱→跨图纸→双通道→覆盖五数→意见单→闸门 写死")
+    nlines = len(sk.splitlines())
+    rep.add("R", "SKILL.md 瘦身至总控入口（≤200 行）", nlines <= 200, f"当前 {nlines} 行", loc="SKILL.md",
+            fix="专业细则移入 modules/ 说明，SKILL 只留初始化/类型识别/模块调度/工作流/闸门/成果")
+    rep.add("R", "SKILL 与文档统一「131 项」正推口径（无 120 项残留）",
+            "131 项" in sk and "120 项" not in sk and "131 项" in (read_text(root, "references/审查要点-细化.md") or ""),
+            loc="SKILL.md", fix="12 组正推细化表为 131 项，警示词统一")
+    rep.add("R", "SKILL 写明双通道新口径（来源通道/一致成结论/冲突待裁决不得PASS/FAIL）",
+            all(k in sk for k in ("来源通道", "双通道一致", "冲突待裁决", "人工裁决")),
+            loc="SKILL.md", fix="回写 1.0.39 新口径")
+
+    pd = read_text(root, "references/平面图审查.md") or ""
+    vs = read_text(root, "references/全范围视觉审查与全面性覆盖.md") or ""
+    lg = read_text(root, "references/审查执行台账.md") or ""
+    rep.add("R", "平面图审查/全范围视觉/台账 已回写双通道新口径",
+            all(k in pd for k in ("双通道一致", "冲突待裁决", "人工裁决", "来源通道"))
+            and all(k in vs for k in ("双通道一致", "冲突待裁决", "人工裁决"))
+            and all(k in lg for k in ("来源通道", "冲突待裁决", "人工裁决", "双通道冲突清单")),
+            loc="references/", fix="按使用者 2026-12-24 口径回写三份文档")
+    tpl = read_text(root, "assets/审查执行台账-模板.csv") or ""
+    rep.add("R", "台账模板含 来源通道 列与冲突清单模板",
+            "来源通道" in tpl and (root / "assets/双通道冲突清单-模板.csv").is_file(),
+            loc="assets/", fix="补 来源通道 列与 双通道冲突清单-模板.csv")
+    pa = (root / "scripts/project_audit.py").read_text(encoding="utf-8")
+    rep.add("R", "G12 含新口径拦截（来源通道枚举/冲突待裁决不得PASS/FAIL/视觉单独不得判）",
+            all(k in pa for k in ("CHANNEL_ENUM", "冲突待裁决", "双通道一致", "人工裁决")),
+            loc="scripts/project_audit.py", fix="恢复 G12 新口径检查")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="P0 一致性自检（纯标准库）")
     ap.add_argument("--root", default=str(ROOT), help="技能包根目录")
@@ -903,6 +974,7 @@ def main() -> int:
     check_sources(root, rep)
     check_panel_layer(root, rep)
     check_plan_layer(root, rep)
+    check_modules_layer(root, rep)
     dates_results = check_f(root, rep, dates)
 
     if args.json:

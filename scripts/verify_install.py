@@ -80,6 +80,22 @@ REQUIRED_FILES = [
     "assets/全范围视觉审查台账-模板.csv", "scripts/visual_coverage_audit.py",
     # 1.0.37 文字漏检差集（图元文字 × 视觉文字，3c-5 补充校验）
     "scripts/text_vision_diff.py",
+    # 1.0.39 模块索引（逻辑分离，14 份模块说明）+ 双通道冲突清单模板
+    "modules/README.md",
+    "modules/drawing-register/README.md",
+    "modules/electrical-specialty/README.md",
+    "modules/panel-deep-audit/README.md",
+    "modules/drawing-coordination/README.md",
+    "modules/shared/cad-parser/README.md",
+    "modules/shared/drawing-registry/README.md",
+    "modules/shared/project-data/README.md",
+    "modules/shared/render-engine/README.md",
+    "modules/shared/calculation-engine/README.md",
+    "modules/shared/standards-engine/README.md",
+    "modules/shared/evidence-engine/README.md",
+    "modules/shared/report-engine/README.md",
+    "modules/tests/README.md",
+    "assets/双通道冲突清单-模板.csv",
     "config/本地规范库路径.example.json", "examples/示例-反向检索回链.md",
     "examples/示例-审查意见单.md", "examples/示例-依据明细.md", "examples/README.md",
 ]
