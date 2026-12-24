@@ -871,6 +871,37 @@ def check_titleblock_ext_layer(root: Path, rep: Report) -> None:
             loc="scripts/titleblock_injection_test.py + CHANGELOG.md + README.md + .github/workflows/ci.yml")
 
 
+def check_atse_layer(root: Path, rep: Report) -> None:
+    """AC 组：1.0.55 ATSE 选型检查（AT01~AT05）。"""
+    sc = root / "scripts/atse_selection_check.py"
+    doc = root / "references/配电箱深度审查/06-ATSE选型检查.md"
+    ci = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    vi = (root / "scripts/verify_install.py").read_text(encoding="utf-8")
+    ok_files = sc.is_file() and doc.is_file()
+    src = sc.read_text(encoding="utf-8") if sc.is_file() else ""
+    dt = doc.read_text(encoding="utf-8") if doc.is_file() else ""
+    rep.add("AC", "ATSE 脚本与规则文档齐备（AT01~AT05 + GB 51348-2019 7.5.4/7.6.1 依据）",
+            ok_files and all(k in src for k in ("AT01", "AT02", "AT03", "AT04", "AT05",
+                                                "1.25", "SIX_STATES", "未识别 ATSE", "1.25×Ic_A"))
+            and all(k in dt for k in ("7.5.4 条第 3 款", "7.5.4 条第 4 款", "7.5.4 条第 5 款",
+                                      "7.6.1 条第 2 款", "1.25 倍系数", "BLOCKED")),
+            loc="scripts/atse_selection_check.py + references/配电箱深度审查/06-ATSE选型检查.md")
+    rep.add("AC", "ATSE 判定纪律（不估算短路/不以整定代Ie/不以负荷电流代Ic/不默认PC或CB/资料不足BLOCKED）",
+            all(k in src for k in ("不估算", "不以开关整定", "不以负荷电流", "不默认PC或CB",
+                                   "缺项说明", "BLOCKED", "N/A", "FAIL"))
+            and all(k in dt for k in ("不估算短路电流", "不以开关整定", "不以负荷电流", "不默认 PC 或 CB")),
+            loc="scripts/atse_selection_check.py + references/配电箱深度审查/06-ATSE选型检查.md")
+    rep.add("AC", "ATSE 注入测试四例 + 基线误报0 回写 CI / verify_install / 文档",
+            "def injection_test" in src and "--self-test" in src
+            and all(k in src for k in ("基线误报0", "例1 Ie不足判FAIL", "例2 缺Ic判BLOCKED",
+                                       "例3 CB级不套1.25公式", "例4 三处型号不一致判FAIL带出处"))
+            and "atse_selection_check.py" in ci and "atse_selection_check.py" in vi
+            and "1.0.55" in (root / "CHANGELOG.md").read_text(encoding="utf-8")
+            and "1.0.55" in (root / "README.md").read_text(encoding="utf-8")
+            and "ATSE" in (root / "SKILL.md").read_text(encoding="utf-8"),
+            loc="scripts/atse_selection_check.py + .github/workflows/ci.yml + CHANGELOG.md + README.md + SKILL.md")
+
+
 def check_f(root: Path, rep: Report, dates: list[date]) -> list[dict]:
     results = []
     for d in dates:
@@ -1541,6 +1572,7 @@ def main() -> int:
     check_phase7_gate_layer(root, rep)
     check_trial_run_layer(root, rep)
     check_titleblock_ext_layer(root, rep)
+    check_atse_layer(root, rep)
     dates_results = check_f(root, rep, dates)
 
     if args.json:

@@ -80,6 +80,9 @@ jobs:
           python scripts/plan_grounding_solidify.py --self-test
           python scripts/plan_weak_solidify.py --self-test
 
+      - name: 5a7. ATSE 选型检查注入测试（1.0.55）
+        run: python scripts/atse_selection_check.py --self-test
+
       - name: 5b. 规范清单覆盖率（防遗漏）
         run: python scripts/check_spec_coverage.py
 
