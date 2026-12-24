@@ -378,6 +378,14 @@ def smoke() -> dict[str, bool | None]:
             out[nm] = r3.returncode == 0
             if not out[nm]:
                 print(f"  {script} 实跑失败：", (r3.stderr or r3.stdout).strip()[:400])
+    # 防回归：case-02 的「需人工复核」口径不得串到无此标注的其他案例
+    r_case01 = subprocess.run(
+        [sys.executable, str(SCRIPTS / "benchmark_eval.py"),
+         "--case", str(ROOT / "benchmark/case-01-住宅")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace")
+    out["金标口径不串案（case-01 无标注）"] = (
+        r_case01.returncode == 0
+        and "金标含需人工复核行" not in (r_case01.stdout + r_case01.stderr))
     return out
 
 

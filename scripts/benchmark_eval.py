@@ -45,15 +45,20 @@ def load_known() -> set[str]:
 
 def _manual_review_note(case: Path, ans: list[dict]) -> dict:
     """金标口径（使用者 2026-12-24 核定）：表格注明「需人工复核」即可；
-    不再以未锁定为由拒报召回/误报，标注随评测结果输出；GS01/GS03 依据按现有写法保留并同样注明。"""
+    不再以未锁定为由拒报召回/误报，标注随评测结果输出；GS01/GS03 依据按现有写法保留并同样注明。
+    仅当答案集实际含「需人工复核」行时输出该口径，避免串到无此标注的其他案例。"""
     marked = [r for r in ans if "需人工复核" in ((r.get("复核状态", "") or "") + (r.get("备注", "") or ""))]
-    return {
-        "金标口径": "金标含需人工复核行",
-        "需人工复核行数": len(marked),
+    note = {
         "总条数": len(ans),
-        "依据保留说明": "GS01/GS03 依据按现有写法保留并同样注明需人工复核",
         "配比(脚本生成)": {k: sum(1 for r in ans if r["缺陷类型"] == k) for k in sorted({r["缺陷类型"] for r in ans})},
     }
+    if marked:
+        note.update({
+            "金标口径": "金标含需人工复核行",
+            "需人工复核行数": len(marked),
+            "依据保留说明": "GS01/GS03 依据按现有写法保留并同样注明需人工复核",
+        })
+    return note
 
 
 def evaluate(case: Path, result: Path | None) -> dict:
@@ -122,8 +127,6 @@ def evaluate(case: Path, result: Path | None) -> dict:
         "归段准确": f"{seg_ok}/{len(tp)}", "错归段": seg_bad[:8],
         "编造条号": hallucinated[:8], "引用判定": verdict,
         "漏报ID": missed[:12],
-        "配比(脚本生成)": {k: sum(1 for r in ans if r["缺陷类型"] == k)
-                     for k in sorted({r["缺陷类型"] for r in ans})},
     }
 
 

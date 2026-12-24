@@ -22,6 +22,10 @@ scripts/private_patterns.txt
 .env.*
 !.env.example
 
+# CI 临时产物
+.ci-*
+.ci-*/
+
 # 编辑器 / 系统
 .DS_Store
 Thumbs.db
