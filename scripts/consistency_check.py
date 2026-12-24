@@ -1060,9 +1060,10 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
              "benchmark/case-02-配电箱金标/答案集.csv",
              "benchmark/case-02-配电箱金标/说明.md",
              f"{data_dir}/meta.json", f"{data_dir}/校验结果.json", f"{data_dir}/README.md",
+             f"{data_dir}/人工复核记录.csv",
              ] + [f"{data_dir}/{n}" for n in csv_names]
     miss = [f for f in files if not (root / f).is_file()]
-    rep.add("V", "阶段 4 脚本/表库/文档/金标文件齐全（22 项：4 脚本 + 11 表 CSV + meta + 校验结果 + 2 文档 + 金标 2 件）",
+    rep.add("V", "阶段 4 脚本/表库/文档/金标文件齐全（23 项：4 脚本 + 11 表 CSV + 人工复核记录 + meta + 校验结果 + 2 文档 + 金标 2 件）",
             not miss, f"缺 {miss[:4]}", loc="scripts/ + references/data/19DX101-1/ + benchmark/case-02-配电箱金标/",
             fix="恢复阶段 4 新增脚本、19DX101-1 表库 11 份 CSV 与元数据、两份参考文档、金标答案集与说明")
 
@@ -1143,7 +1144,8 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
     rc = (root / "scripts/recalc_circuits_19dx101.py").read_text(encoding="utf-8")
     rep.add("V", "recalc_circuits_19dx101.py 逐回路复核留痕原因码且原判定不被静默覆盖（综合判定列）",
             all(k in rc for k in ("REASON", "综合判定", "原因码", "建议补表", "默认口径", "argparse",
-                                  "系数依据", "outgoing_count", "conduit")),
+                                  "系数依据", "outgoing_count", "conduit", "人工复核", "PASS(人工复核)",
+                                  "人工复核记录.csv", "人工复核通过清单.csv")),
             loc="scripts/recalc_circuits_19dx101.py", fix="恢复真实回路复核脚本与综合判定列")
     tp = (root / "scripts/panel_topology.py").read_text(encoding="utf-8")
     rep.add("V", "panel_topology.py 上下级拓扑（边只来自回路去向、不猜连线；断链/双上级/重复编号/缺失编号列疑似待人工）",
@@ -1192,7 +1194,7 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
             all(k in mr for k in ("lookup_19dx101.py", "validate_19dx101_tables.py",
                                   "recalc_circuits_19dx101.py", "panel_topology.py"))
             and "19DX101" in d6 and "19DX101-1" in rdm
-            and "19DX101" in rm and "1.0.44" in rm,
+            and "19DX101" in rm and "1.0.45" in rm,
             loc="modules/README.md + references/00-导航.md + references/data/README.md + README.md",
             fix="回写阶段 4 脚本归属与能力行")
     rep.add("V", "两份阶段 4 参考文档写明九项错漏检查与查表口径（含不猜连线/金标未锁定不报准确率）",
@@ -1204,7 +1206,8 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
     rep.add("V", "查表口径文档写明默认口径、缺表拦截、4/5芯与WDZ映射及真实回路复核结论（不凭记忆补数）",
             all(k in doc_lk for k in ("35", "0.72", "YJY", "BLOCKED", "不猜", "表6.34", "桥架",
                                       "表9.3-16", "每管二线", "每管四线", "4 芯/5 芯/4+1 芯", "88/117",
-                                      "管敷设", "单回路出线")),
+                                      "管敷设", "单回路出线", "人工复核", "PASS(人工复核)", "差 0.36A",
+                                      "人工复核记录.csv")),
             loc="references/19DX101-1查表与计算口径.md", fix="补默认口径/缺表/纪律/表9.3-16 与重跑结果")
 
 
