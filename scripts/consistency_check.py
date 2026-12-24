@@ -335,8 +335,9 @@ def check_b(root: Path, rep: Report) -> None:
                     fix="重跑 build_gb55_fulltext.py 从网盘原文回填")
             tiers = collections.Counter(
                 (r.get("可信度T", "") or "").split("-")[0] for r in aug_rows)
-            rep.add("B", "原文增补 T2=446/T5=51/T4=131/T6=13（互斥，7份原文全入库）",
-                    tiers.get("T2") == 446 and tiers.get("T5") == 51
+            # 1.0.38：G104 补摘录并补规范号归属后由 T5 更正为 T2（446→447，T5 51→50）
+            rep.add("B", "原文增补 T2=447/T5=50/T4=131/T6=13（互斥，7份原文全入库）",
+                    tiers.get("T2") == 447 and tiers.get("T5") == 50
                     and tiers.get("T4") == 131 and tiers.get("T6") == 13,
                     f"实为 {dict(tiers)}", loc=AUG_PATH,
                     fix="核规范号+条文号双匹配与交叉校验；F类必须标T6不得提级T2；确认7份网盘原文均已落盘")

@@ -11,6 +11,12 @@
 import csv
 import os
 import re
+import sys
+
+# 1.0.38 前置修复复核批复（错配 11 条标不可用 / 尾噪与串条清洗 / G104 归属修正）
+# 与 tag_evidence_type.py 共用同一份例外表，重建时不会丢复核结果
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tag_evidence_type as _evidence  # noqa: E402
 
 # 路径全部相对本脚本推导，无本机绝对路径
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # 技能根目录
@@ -195,6 +201,8 @@ for r in grows:
         "原文本完整性": r.get("文本完整性", ""),
     })
 
+_evidence.apply_augment_fixes(out_rows)
+
 outp = os.path.join(SK, "强条条文库-原文增补.csv")
 with open(outp, "w", encoding="utf-8-sig", newline="") as f:
     w = csv.DictWriter(f, fieldnames=list(out_rows[0].keys()))
@@ -204,6 +212,9 @@ with open(outp, "w", encoding="utf-8-sig", newline="") as f:
 from collections import Counter
 print("输出", outp)
 print("匹配(规范号+条文号一致)", matched, "| 候选(规范号待核)", weak)
+print("复核修正：原文不可用", len(_evidence.UNUSABLE_ORIGINAL),
+      "| 串条截断", len(_evidence.ORIGINAL_TRIM_AFTER),
+      "| 原文归属修正", len(_evidence.ORIGINAL_REPLACE))
 print("可信度分布", dict(Counter(x["可信度T"] for x in out_rows)))
 print("=== T2抽样 ===")
 for x in out_rows:
