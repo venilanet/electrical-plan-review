@@ -350,13 +350,18 @@ def check_titleblock_extended(records: list[dict], directories: list[dict],
         if len(set(vals)) < 2:
             continue
         base = Counter(vals).most_common(1)[0][0]
+        dist = "；".join(f"{k}×{n}" for k, n in Counter(vals).most_common())
         for r in records:
             v = (r.get(rk) or "").strip()
             if v and v != base:
-                add_anom("全套图签字段不一致", "确定异常",
-                         f"{field}「{v}」≠ 全套基准「{base}」",
+                # MUSE 2026-12-24 审查：分批出图/局部改版常见，全套日期不同降为疑似并输出分布
+                is_date = field == "日期"
+                add_anom("全套图签字段不一致", "疑似异常" if is_date else "确定异常",
+                         f"{field}「{v}」≠ 全套基准「{base}」（全套分布：{dist}）" if is_date
+                         else f"{field}「{v}」≠ 全套基准「{base}」",
                          f"全套 {field} 逐图比对不一致（众数基准，坐标见图签所在图框）",
-                         r, suggest="核对是否拿错版本/改图未同步全套图签")
+                         r, suggest="人工确认是否分批出图/局部改版；核对是否拿错版本" if is_date
+                         else "核对是否拿错版本/改图未同步全套图签")
 
     dir_rev: dict[str, str] = {}
     for d in directories:

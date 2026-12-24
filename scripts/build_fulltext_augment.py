@@ -18,6 +18,29 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tag_evidence_type as _evidence  # noqa: E402
 
+# 只读自测 / 严格参数校验（MUSE 2026-12-24 审查阻断项3：--self-test 不得改写仓库文件）
+if len(sys.argv) > 1:
+    if sys.argv[1:] != ["--self-test"]:
+        print("未知参数：" + " ".join(sys.argv[1:]) + "；本脚本仅支持无参重建或 --self-test（只读校验）", file=sys.stderr)
+        sys.exit(2)
+    _root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _sk = os.path.join(_root, "references", "data")
+    _g = os.path.join(_sk, "强条条文库.csv")
+    _out = os.path.join(_sk, "强条条文库-原文增补.csv")
+    _raw = os.path.join(_sk, "网盘原文")
+    _ok = os.path.isfile(_g) and os.path.isfile(_out) and os.path.isdir(_raw)
+    if _ok:
+        import csv as _csv
+        with open(_g, encoding="utf-8-sig", newline="") as f:
+            _n_g = sum(1 for _ in _csv.DictReader(f))
+        with open(_out, encoding="utf-8-sig", newline="") as f:
+            _n_o = sum(1 for _ in _csv.DictReader(f))
+        _ok = _n_g > 0 and _n_o > 0
+        print(f"[PASS] 只读自测：G号库 {_n_g} 行 / 原文增补 {_n_o} 行 / 原文目录存在（未写任何文件）")
+    else:
+        print("[FAIL] 只读自测：缺 G号库 / 原文增补 / 网盘原文目录", file=sys.stderr)
+    sys.exit(0 if _ok else 1)
+
 # 路径全部相对本脚本推导，无本机绝对路径
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # 技能根目录
 SK = os.path.join(ROOT, "references", "data")

@@ -902,6 +902,55 @@ def check_atse_layer(root: Path, rep: Report) -> None:
             loc="scripts/atse_selection_check.py + .github/workflows/ci.yml + CHANGELOG.md + README.md + SKILL.md")
 
 
+def check_muse_review_layer(root: Path, rep: Report) -> None:
+    """AD 组：1.0.56 MUSE 全面审查整改（阻断六项 + 重要项 + 新手入口）。"""
+    def rd(rel: str) -> str:
+        p = root / rel
+        return p.read_text(encoding="utf-8") if p.is_file() else ""
+
+    atse = rd("scripts/atse_selection_check.py")
+    lk = rd("scripts/lookup_19dx101.py")
+    pa = rd("scripts/project_audit.py")
+    dg = rd("scripts/deliverable_gate.py")
+    rl = rd("scripts/register_ledger.py")
+    wl = rd("references/data/库外已核依据-白名单.csv")
+    starter = rd("references/新手入口-从DWG到出单.md")
+    changelog = rd("CHANGELOG.md")
+    readme = rd("README.md")
+
+    rep.add("AD", "ATSE 单相键修复 + AT02峰值口径 + AT03级别未知 + 13组注入",
+            all(k in atse for k in ("box_map.get(k)", "缺相别（不以默认三相推导", "icm + 1e-9 >= ikp",
+                                    "Icw仅留痕有效值", "ATSE级别未标注或不是PC/CB（不默认PC或CB，不得记N/A）",
+                                    "例5 单相Ic推导", "例6b 仅Icw有效值不直比峰值",
+                                    "例9 级别未知不得记N/A", "例10 FAIL问题编号连续")),
+            loc="scripts/atse_selection_check.py")
+    rep.add("AD", "查表 Ib 未验算 PARTIAL + 4+1 CLI + 温度/材质/管敷设严格化",
+            all(k in lk for k in ("status = \"PARTIAL\"", "def _temp_int", "def _cores_arg",
+                                  "型号 {model}（{model_mat}）与材质参数", "管敷设标注「{conduit}」无法识别"))
+            and "原因码\": \"PARTIAL\"" in rd("scripts/recalc_circuits_19dx101.py")
+            and 'res["status"] in ("OK", "PARTIAL")' in rd("scripts/audit_circuits_grid.py"),
+            loc="scripts/lookup_19dx101.py + recalc_circuits_19dx101.py + audit_circuits_grid.py")
+    rep.add("AD", "G5零审查/N/A上限 + G11留空绕行 + G8「第X条」与已核白名单",
+            all(k in pa for k in ("零审查不得出单", "N/A比例未超阈值", "平面确定性条目证据类型/识别等级不得留空",
+                                  "第?\\s*(\\d+\\.\\d+", "库外已核依据-白名单.csv"))
+            and "7.5.4" in wl and "7.6.1" in wl,
+            loc="scripts/project_audit.py + references/data/库外已核依据-白名单.csv")
+    rep.add("AD", "G16空人工核查清单 + G20无主自签 + 图签日期降疑似",
+            all(k in dg for k in ("人工核查清单.json 零条目", "MANUAL_STATES", "负责人留空"))
+            and "全套日期不同降为疑似并输出分布" in rl,
+            loc="scripts/deliverable_gate.py + scripts/register_ledger.py")
+    rep.add("AD", "构建脚本 --self-test 只读 + 新手入口 + 文档漂移修复",
+            all(k in rd("scripts/build_fulltext_augment.py") for k in ("--self-test", "只读自测", "未知参数"))
+            and all(k in rd("scripts/build_spec_matrix.py") for k in ("--self-test", "只读自测", "未知参数"))
+            and all(k in rd("scripts/build_profession_rulepacks.py") for k in ("--self-test", "未知参数"))
+            and "maiyulao-cad" in starter and "最小命令序" in starter and "产物对照" in starter
+            and "一个**开箱即用**" not in readme and "未锁定自动拒报" not in readme
+            and "金标 case-02 未锁定前不得报" not in rd("SKILL.md")
+            and "4/5/4+1 芯按三芯表查并留痕" in rd("references/data/19DX101-1/meta.json")
+            and "1.0.56" in changelog and "1.0.54" in changelog,
+            loc="scripts/build_*.py + references/新手入口-从DWG到出单.md + README.md + SKILL.md + meta.json")
+
+
 def check_f(root: Path, rep: Report, dates: list[date]) -> list[dict]:
     results = []
     for d in dates:
@@ -1573,6 +1622,7 @@ def main() -> int:
     check_trial_run_layer(root, rep)
     check_titleblock_ext_layer(root, rep)
     check_atse_layer(root, rep)
+    check_muse_review_layer(root, rep)
     dates_results = check_f(root, rep, dates)
 
     if args.json:

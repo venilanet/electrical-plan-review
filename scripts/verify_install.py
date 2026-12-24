@@ -371,6 +371,9 @@ def smoke() -> dict[str, bool | None]:
                                 ("图签字段补全抽取自测", "extract_titleblock.py", "--self-test"),
                                 ("图签五项核对注入自测", "titleblock_injection_test.py", "--self-test"),
                                 ("ATSE选型检查注入自测", "atse_selection_check.py", "--self-test"),
+                                ("原文增补只读自测", "build_fulltext_augment.py", "--self-test"),
+                                ("规范矩阵只读自测", "build_spec_matrix.py", "--self-test"),
+                                ("专业规则包只读自测", "build_profession_rulepacks.py", "--self-test"),
                                 ("金标case-02需人工复核口径", "benchmark_eval.py", "--case benchmark/case-02-配电箱金标"),
                                 ("证据类型标注校验", "tag_evidence_type.py", "--check")]:
             r3 = subprocess.run(

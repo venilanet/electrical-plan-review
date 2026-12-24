@@ -104,15 +104,15 @@ def audit(r: dict) -> dict:
         if single["status"] == "OK":
             out["查表载流量_A"] = single["value"]
             out["查表依据"] = (out["查表依据"] + "；" if out["查表依据"] else "") + str(single["coord"])
-        if res["status"] == "OK":
+        if res["status"] in ("OK", "PARTIAL"):
             iz = next((s["value"] for s in res["steps"] if s.get("name") == "校正后载流量"), "")
             out["Iz_A"] = iz
             st4 = next((s.get("result") for s in res["steps"] if s.get("name") == "In ≤ Iz"), "")
             st5 = next((s.get("result") for s in res["steps"] if s.get("name") == "Ib ≤ In"), "")
             out["In≤Iz"] = st4
             out["Ib≤In"] = st5
-            out["综合试算"] = "BLOCKED" if st5 == "BLOCKED" else res["status"]
-            if st5 == "BLOCKED":
+            out["综合试算"] = "BLOCKED" if st5 == "BLOCKED" or res["status"] == "PARTIAL" else res["status"]
+            if st5 == "BLOCKED" or res["status"] == "PARTIAL":
                 notes.append("未提供 Ib（计算电流），Ib≤In 未验算")
         else:
             out["In≤Iz"] = out["综合试算"] = "BLOCKED"

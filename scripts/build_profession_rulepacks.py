@@ -237,7 +237,11 @@ def esc(s):
 
 def main():
     import sys
-    check_only = "--check" in sys.argv
+    extra = [a for a in sys.argv[1:] if a not in ("--check", "--self-test")]
+    if extra:
+        print("未知参数：" + " ".join(extra) + "；本脚本仅支持 --check / --self-test（只读）或无参重建", file=sys.stderr)
+        return 2
+    check_only = any(a in ("--check", "--self-test") for a in sys.argv[1:])
     zs, cs, idxs = parse_z(), parse_c(), parse_idx()
     assert len(zs) == 131, f"正推解析 {len(zs)} != 131"
     assert len(cs) == 143, f"反查解析 {len(cs)} != 143"

@@ -248,6 +248,7 @@ def recalc_row(r, outgoing_count=None):
 
 def _fill_ok(row, res):
     st = res.get("steps", [])
+    partial = res.get("status") == "PARTIAL" or "Ib 未验算" in res.get("verdict", "")
     row.update({
         "本次校核": res.get("verdict", ""),
         "查表载流量_A": st[0].get("value", "") if st else "",
@@ -255,7 +256,9 @@ def _fill_ok(row, res):
         "多回路系数": st[1].get("value", "") if len(st) > 1 else "",
         "系数依据": (st[1].get("coord", "") if len(st) > 1 else ""),
         "校正后Iz_A": res.get("Iz", ""),
-        "原因码": "OK", "原因说明": REASON["OK"][0], "建议补表": "—",
+        "原因码": "PARTIAL" if partial else "OK",
+        "原因说明": "仅In≤Iz已验算，Ib≤In未提供计算电流，不得作完整通过" if partial else REASON["OK"][0],
+        "建议补表": "—",
     })
 
 

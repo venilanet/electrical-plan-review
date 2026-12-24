@@ -39,6 +39,7 @@ TABLE_HEADER = "| 序号 | 审查意见 (审查人填写) | 回复意见 (设计
 MODEL_FIELDS = ["问题编号", "来源模块", "证据", "规范依据", "状态", "裁决记录"]
 MANUAL_FIELDS = ["人工项ID", "类别", "对象", "来源依据", "核验动作", "负责人", "核验状态", "备注"]
 MANUAL_CATEGORIES = ("目录页核对", "图签字段完整度", "未核实引用", "视觉分幅复核", "冲突裁决", "未覆盖专业")
+MANUAL_STATES = {"已核", "无待裁决", "无需核", "待人工核", "待补齐"}
 
 
 def load_csv(p: Path) -> list[dict]:
@@ -267,6 +268,18 @@ def _check_02(project: Path) -> tuple[list[str], list[str]]:
             d = json.loads(ck.read_text(encoding="utf-8"))
             if "声明" not in d:
                 errs.append("G16 人工核查清单.json 缺「声明」字段")
+            items = d.get("全部") or d.get("条目") or d.get("核查条目") or []
+            seg, strong_rows = "", 0
+            for ln in md.read_text(encoding="utf-8").splitlines():
+                if not ln.startswith("|"):
+                    continue
+                cells = [c.strip() for c in ln.strip().strip("|").split("|")]
+                if len(cells) == 4 and cells[0] in ("一", "二", "三", "四"):
+                    seg = cells[0]
+                elif len(cells) == 4 and cells[0].isdigit() and seg in ("一", "二"):
+                    strong_rows += 1
+            if strong_rows and not items:
+                errs.append("G16 人工核查清单.json 零条目但意见单含一/二段确定性依据（不得用空清单兜底）")
         except Exception as e:
             errs.append(f"G16 人工核查清单.json 无法解析：{e}")
 
@@ -437,6 +450,12 @@ def _check_g20(project: Path, opinion: str, manual: list[dict]) -> list[str]:
     miss = [c for c in MANUAL_CATEGORIES if c not in cats]
     if miss:
         errs.append(f"G20 人工核项缺类别 {miss}")
+    for r in manual:
+        st = (r.get("核验状态") or "").strip()
+        if st not in MANUAL_STATES:
+            errs.append(f"G20 人工项核验状态非法：{r.get('人工项ID')}（{st}）")
+        if st == "已核" and not (r.get("负责人") or "").strip():
+            errs.append(f"G20 人工项自签「已核」但负责人留空：{r.get('人工项ID')}（不得无主自签）")
     pending = [r for r in manual if (r.get("核验状态") or "").strip() not in ("已核", "无待裁决", "无需核")]
     if pending and opinion and not any(w in opinion for w in ("范围受限", "待人工核")):
         errs.append("G20 人工项未清零时出单说明须带「范围受限」或「待人工核」")
@@ -516,7 +535,9 @@ def self_test() -> None:
               "| 四 | 其他方面 | | |\n| 1 | 无 | | |\n\n## 出单说明\n\n- 范围受限，须人工核\n")
         (p / "审查意见单.md").write_text(md, encoding="utf-8")
         (p / "审查意见单.xlsx").write_bytes(b"PK")
-        (p / "人工核查清单.json").write_text(json.dumps({"声明": "须核原书"}, ensure_ascii=False), encoding="utf-8")
+        (p / "人工核查清单.json").write_text(json.dumps(
+            {"声明": "须核原书", "全部": [{"规范": "GB 55024-2022", "条文号": "4.1.3", "核验状态": "待人工核"}]},
+            ensure_ascii=False), encoding="utf-8")
         # 覆盖五数用同源重算函数写入
         ledger = load_csv(p / "审查执行台账.csv")
         rec = compute_coverage(ledger)
@@ -560,6 +581,19 @@ def self_test() -> None:
         write_csv(p / "双通道冲突清单.csv", ["冲突编号", "检查项ID", "裁决状态", "裁决结果"],
                   [{"冲突编号": "CF-001", "检查项ID": "G001", "裁决状态": "待裁决"}])
         assert any("G18 未裁决冲突" in e for e in check(p)["错误明细"])
+        (p / "双通道冲突清单.csv").unlink()
+
+        # MUSE 2026-12-24 补充实测：人工核查清单零条目 / G20 自签已核但负责人留空
+        (p / "人工核查清单.json").write_text(json.dumps({"声明": "须核原书", "全部": []}, ensure_ascii=False), encoding="utf-8")
+        assert any("零条目" in e for e in check(p)["错误明细"])
+        (p / "人工核查清单.json").write_text(json.dumps(
+            {"声明": "须核原书", "全部": [{"规范": "GB 55024-2022", "条文号": "4.1.3", "核验状态": "待人工核"}]},
+            ensure_ascii=False), encoding="utf-8")
+        manual_rows = load_csv(p / "成果闸门-人工核项.csv")
+        manual_rows[0]["核验状态"] = "已核"
+        manual_rows[0]["负责人"] = ""
+        write_csv(p / "成果闸门-人工核项.csv", list(manual_rows[0].keys()), manual_rows)
+        assert any("负责人留空" in e for e in check(p)["错误明细"])
     print("SELF-TEST OK (G15~G20 正反例 + emit-01 + emit-model)")
 
 

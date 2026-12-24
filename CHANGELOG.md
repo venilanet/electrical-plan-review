@@ -1,5 +1,17 @@
 # 更新日志
 
+## 1.0.56 · MUSE 全面审查整改（阻断六项 + 新手入口 + 文档漂移）
+
+> 依据 MUSE 2026-12-24 全面详细审查报告逐条核实后整改；只改核实属实项，口径类（如《消防法》第十六条放行、表库单调性盲区、G12 单通道判 PASS 是否禁）保留现口径并单列待拍板。1.0.54 为全面代码自查修复（金标口径不串案、自测夹具脱敏、CI 临时产物忽略 + 防回归自检，commit `6f6c252`）。
+
+- **阻断 1 · ATSE 单相 Ic 键错误**：`atse_selection_check.py` `build_calc_index` 由 `box_map.get(k[1])` 改为完整键 `(图号,箱号)` 查询，缺相别不再默认三相；新增单相推导（Ic=90.91A→1.25Ic=113.64>Ie=100 判 FAIL）与缺相别 BLOCKED 注入例。
+- **阻断 2 · Ib 未验算状态**：`lookup_19dx101.py` 缺 Ib 时顶层 `status` 由 `OK` 改 `PARTIAL`（`verdict` 仍写「PASS(仅 In≤Iz，Ib 未验算)」）；`recalc_circuits_19dx101.py` 原因码单列 `PARTIAL`，`audit_circuits_grid.py` 综合试算仍 `BLOCKED`。
+- **阻断 3 · `--self-test` 只读**：`build_fulltext_augment.py`、`build_spec_matrix.py` 加严格参数校验 + `--self-test` 只读校验分支；`build_profession_rulepacks.py` 拒绝未知参数、`--self-test` 等同 `--check`；全 68 脚本 `--self-test` 实跑前后仓库文件零变化。
+- **阻断 4 · G5 零审查**：新增「至少 1 条 PASS/FAIL 已审」与「N/A 比例≤50%」两项拦截，全表 N/A（含模板理由）不得过完整闸门。
+- **阻断 5 · G11 留空绕行**：证据类型/识别等级留空但带坐标或识别等级的 PASS/FAIL 纳入 G11，须填证据类型与识别等级；负例注入覆盖。
+- **阻断 6 · 人工核查清单与 G20 自签**：`deliverable_gate.py` G16 检「意见单含一/二段确定性依据但人工核查清单零条目」；G20 检核验状态枚举与「已核但负责人留空」。
+- **重要修复**：AT02 改峰值口径 `Icm ≥ Ikp`（Icw 仅留痕有效值，不与峰值直比）；AT03 级别未知改 `BLOCKED` 不记 `N/A`；ATSE 注入扩至 13 组、FAIL 问题编号连续；4+1 芯 CLI 可解析、derate CLI 补 `--conduit/--outgoing-count`、小数温度拒绝静默截断、型号材质矛盾 BLOCKED、管敷设严格枚举；G8 修「第X条」写法误拦并新增 `references/data/库外已核依据-白名单.csv`（仅放行 GB 51348-2019 7.5.4/7.6.1 条文存在性，编造条号拦截不变）；图签全套日期不同降「疑似异常」并输出分布；修 SKILL.md/README/meta.json/06-ATSE 文档漂移，补 `references/新手入口-从DWG到出单.md`。
+
 ## 1.0.55 · ATSE 选型检查（AT01~AT05）
 
 > 使用者 2026-12-24 核定「实际是 1.25 倍系数」后，按《ATSE 选型检查补充指令》在既有「配电箱深度审查」模块内扩展，不新建 Skill、不改架构、不重复已有功能。1.0.54 为全面代码自查修复（金标口径不串案、自测夹具脱敏、CI 临时产物忽略 + 防回归自检，见 commit `6f6c252`）。

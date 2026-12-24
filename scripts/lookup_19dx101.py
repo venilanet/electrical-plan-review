@@ -88,6 +88,19 @@ def _blocked(msg, inputs=None, notes=None):
     return {"status": "BLOCKED", "reason": msg, "inputs": inputs or {}, "notes": notes or []}
 
 
+def _temp_int(temp, inp):
+    """温度列须为表内整数℃；禁止 35.5→35 静默截断。"""
+    if temp is None:
+        return DEFAULTS["ambient_temp_C"], None
+    try:
+        v = float(temp)
+    except Exception:
+        return None, _blocked(f"环境温度「{temp}」非数值", inp)
+    if v != int(v):
+        return None, _blocked(f"环境温度 {v}℃ 非表中整数列（25/30/35/40℃），禁止小数静默截断；按 GB/T 16895.6 校正公式另算或给定整数列", inp)
+    return int(v), None
+
+
 def _ok(value, unit, coord, inputs, notes=None, source=""):
     return {"status": "OK", "value": value, "unit": unit, "coord": coord, "inputs": inputs,
             "notes": notes or [], "source": source}
@@ -95,8 +108,10 @@ def _ok(value, unit, coord, inputs, notes=None, source=""):
 
 # ---------------- 表6.1 BV ----------------
 def bv_ampacity(section, temp=None, conductors=3):
-    t = DEFAULTS["ambient_temp_C"] if temp is None else int(temp)
-    inp = {"section": str(section), "temp": t, "conductors": str(conductors), "temp_source": "默认35℃" if temp is None else "调用方给定"}
+    inp = {"section": str(section), "temp": temp, "conductors": str(conductors), "temp_source": "默认35℃" if temp is None else "调用方给定"}
+    t, bad = _temp_int(temp, inp)
+    if bad:
+        return bad
     n = str(conductors).strip().replace("5,6", "5~6")
     if n in ("5", "6"):
         n = "5~6"
@@ -119,9 +134,11 @@ def bv_ampacity(section, temp=None, conductors=3):
 
 # ---------------- 6-9 YJV 三芯 ----------------
 def yjv3_ampacity(section, laying="空气中", temp=None, material="铜芯", model="YJV", cores=3):
-    t = DEFAULTS["ambient_temp_C"] if temp is None else int(temp)
-    inp = {"section": str(section), "laying": laying, "temp": t, "material": material, "model": model, "cores": cores,
+    inp = {"section": str(section), "laying": laying, "temp": temp, "material": material, "model": model, "cores": cores,
            "temp_source": "默认35℃" if temp is None else "调用方给定"}
+    t, bad = _temp_int(temp, inp)
+    if bad:
+        return bad
     notes = []
     import re as _re
     m_raw = str(model).upper().replace(" ", "").replace("-B1", "")
@@ -160,6 +177,10 @@ def yjv3_ampacity(section, laying="空气中", temp=None, material="铜芯", mod
     mat = MATERIAL_ALIAS.get(str(material).strip())
     if mat is None:
         return _blocked(f"导体材质「{material}」未列（铜芯/铝芯）", inp, notes)
+    if not mineral:
+        model_mat = "铝芯" if m == "YJLV" else "铜芯"
+        if mat != model_mat:
+            return _blocked(f"型号 {model}（{model_mat}）与材质参数「{material}」矛盾，不得跨导体材质查表", inp, notes)
     mat_lookup = "铜芯" if mat == "铜芯" else "铝芯"
     for r in tables()["YJV3"]:
         if (_num(r["截面_mm2"]) == _num(section) and r["敷设方式"] == lay and int(r["环境温度_℃"]) == t
@@ -194,7 +215,25 @@ def derate_factor(arrangement=None, circuits=None, conduit=None, outgoing_count=
     """
     inp = {"arrangement": arrangement, "circuits": circuits, "conduit": conduit, "outgoing_count": outgoing_count}
     if arrangement is None or circuits is None or str(arrangement).strip() == "":
-        if conduit:
+        # conduit 严格枚举：只有明确标注穿管（True 或 JDG/PC/SC/MT/KBG/RC）才取 1.0；
+        # 「无/未标管/否/空」按未标管处理；无法识别的填写不得静默取 1.0。
+        conduit_true = {"JDG", "PC", "SC", "MT", "KBG", "RC", "镀锌钢管", "焊接钢管", "紧定式导管", "扣压式导管"}
+        conduit_false = {"", "无", "未标管", "未标注", "未标", "不明", "否", "NONE", "N/A", "-", "—"}
+        if conduit is True:
+            marked_conduit = True
+        elif conduit is False or conduit is None:
+            marked_conduit = False
+        else:
+            import re as _re
+            cv = str(conduit).strip()
+            tokens = [x.strip() for x in _re.split(r"[、/,/，]", cv) if x.strip()] or [cv]
+            if any(t.upper() in conduit_true or t in conduit_true for t in tokens):
+                marked_conduit = True
+            elif all(t.upper() in conduit_false or t in conduit_false for t in tokens):
+                marked_conduit = False
+            else:
+                return _blocked(f"管敷设标注「{conduit}」无法识别（明确管敷设 JDG/PC/SC/MT 等取 1.0；未标管默认 0.72）", inp)
+        if marked_conduit:
             return _ok(1.0, "系数", "管敷设按1（使用者 2026-12-24 口径：标注管敷设不降容）", inp,
                        ["回路标注穿管敷设（JDG/PC/SC/MT）：按使用者口径取 1.0", "未标管敷设的多回路默认 0.72"], "使用者口径-管敷设按1")
         if outgoing_count is not None:
@@ -242,7 +281,9 @@ def ampacity_check(section, In, Ib=None, model="YJV", cores=3, material="铜芯"
     if r1["status"] != "OK":
         return {"status": "BLOCKED", "stage": "查表载流量", "reason": r1["reason"], "inputs": inputs,
                 "steps": [{"step": 1, "name": "查表载流量", "status": "BLOCKED", "reason": r1["reason"]}], "notes": r1.get("notes", [])}
-    t = DEFAULTS["ambient_temp_C"] if temp is None else int(temp)
+    t, bad_t = _temp_int(temp, inputs)
+    if bad_t:
+        return {"status": "BLOCKED", "stage": "环境温度", "reason": bad_t["reason"], "inputs": inputs, "steps": []}
     steps.append({"step": 1, "name": "查表载流量", "input": {"截面": section, "敷设": laying, "环境温度": t, "材质": material, "型号": model, "芯数": cores},
                   "coord": r1["coord"], "value": r1["value"], "unit": "A",
                   "notes": [f"环境温度来源：{ambient_source or ('默认35℃' if temp is None else '调用方给定')}"] + r1["notes"]})
@@ -274,7 +315,9 @@ def ampacity_check(section, In, Ib=None, model="YJV", cores=3, material="铜芯"
         steps.append({"step": 5, "name": "Ib ≤ In", "result": "BLOCKED", "reason": "未提供 Ib（计算电流），本条未验算"})
         if verdict == "PASS":
             verdict = "PASS(仅 In≤Iz，Ib 未验算)"
-    return {"status": verdict.startswith("PASS") and ("BLOCKED" if "BLOCKED" in verdict else "OK") or "OK",
+    status = "PARTIAL" if "Ib 未验算" in verdict else (
+        "BLOCKED" if "BLOCKED" in verdict else ("OK" if verdict.startswith("PASS") else "FAIL"))
+    return {"status": status,
             "verdict": verdict, "Iz": iz, "In": In_v, "Ib": Ib, "steps": steps, "inputs": inputs,
             "notes": ["载流量表已按环境温度列取值；修正链：Iz = 表载流量 × 多回路降低系数（0.72 默认或查表值）"]}
 
@@ -297,9 +340,11 @@ def wdz_byj_ampacity(section, cores=3, temp=None):
     4 芯按「每管三线」（同原则：保护线不计带负荷根数）。每管五线原表无载流量列。
     默认环境温度 35℃。
     """
-    t = DEFAULTS["ambient_temp_C"] if temp is None else int(temp)
-    inp = {"section": str(section), "cores": str(cores), "temp": t,
+    inp = {"section": str(section), "cores": str(cores), "temp": temp,
            "temp_source": "默认35℃" if temp is None else "调用方给定"}
+    t, bad = _temp_int(temp, inp)
+    if bad:
+        return bad
     try:
         c = int(str(cores).replace("芯", "").strip())
     except Exception:
@@ -336,7 +381,9 @@ def wdz_byj_check(section, In, Ib=None, cores=3, temp=None, arrangement=None, ci
         return {"status": "BLOCKED", "stage": "查表载流量", "reason": r1["reason"], "inputs": inputs,
                 "steps": [{"step": 1, "name": "查表载流量", "status": "BLOCKED", "reason": r1["reason"]}],
                 "notes": r1.get("notes", [])}
-    t = DEFAULTS["ambient_temp_C"] if temp is None else int(temp)
+    t, bad_t = _temp_int(temp, inputs)
+    if bad_t:
+        return {"status": "BLOCKED", "stage": "环境温度", "reason": bad_t["reason"], "inputs": inputs, "steps": []}
     steps.append({"step": 1, "name": "查表载流量", "input": {"截面": section, "芯数": cores, "环境温度": t},
                   "coord": r1["coord"], "value": r1["value"], "unit": "A", "notes": r1["notes"]})
     r2 = derate_factor(arrangement, circuits, conduit=conduit, outgoing_count=outgoing_count)
@@ -367,7 +414,9 @@ def wdz_byj_check(section, In, Ib=None, cores=3, temp=None, arrangement=None, ci
         steps.append({"step": 5, "name": "Ib ≤ In", "result": "BLOCKED", "reason": "未提供 Ib（计算电流），本条未验算"})
         if verdict == "PASS":
             verdict = "PASS(仅 In≤Iz，Ib 未验算)"
-    return {"status": verdict.startswith("PASS") and ("BLOCKED" if "BLOCKED" in verdict else "OK") or "OK",
+    status = "PARTIAL" if "Ib 未验算" in verdict else (
+        "BLOCKED" if "BLOCKED" in verdict else ("OK" if verdict.startswith("PASS") else "FAIL"))
+    return {"status": status,
             "verdict": verdict, "Iz": iz, "In": In_v, "Ib": Ib, "steps": steps, "inputs": inputs,
             "notes": ["表9.3-16 已按环境温度列取值；修正链：Iz = 穿管载流量 × 多回路降低系数（0.72 默认或查表值）"]}
 
@@ -634,21 +683,46 @@ def self_test():
     # 10. BV 表内部抽检
     r = bv_ampacity(240, temp=25, conductors="5~6")
     chk("BV 240mm² 25℃ 5~6根 = 296", r["status"] == "OK" and r["value"] == 296)
+    # 11. MUSE 审查阻断/重要项回归
+    r = ampacity_check(16, In=63, model="YJV", cores=3)
+    chk("缺Ib顶层status=PARTIAL（不得误作完整OK）", r["status"] == "PARTIAL" and "Ib 未验算" in r["verdict"])
+    r = wdz_byj_check(16, In=63, cores=3)
+    chk("WDZ-BYJ缺Ib顶层status=PARTIAL", r["status"] == "PARTIAL" and "Ib 未验算" in r["verdict"])
+    r = ampacity_check(16, In=63, Ib=45, model="YJV", cores=3, temp=35.5)
+    chk("小数温度不静默截断 → BLOCKED", r["status"] == "BLOCKED" and "小数" in r["reason"])
+    r = derate_factor(conduit="无/未标管")
+    chk("「无/未标管」不得静默取1.0 → 默认0.72", r["status"] == "OK" and r["value"] == 0.72)
+    r = derate_factor(conduit="未知敷设")
+    chk("无法识别管敷设标注 → BLOCKED", r["status"] == "BLOCKED")
+    r = yjv3_ampacity(120, material="铜芯", model="YJLY")
+    chk("YJLY铝芯型号与铜芯材质矛盾 → BLOCKED", r["status"] == "BLOCKED" and "矛盾" in r["reason"])
+    r = yjv3_ampacity(120, material="铝芯", model="YJLV")
+    chk("YJLV铝芯型号与铝芯材质一致 → OK", r["status"] == "OK")
+    chk("CLI --cores 4+1 可解析", _cores_arg("4+1") == "4+1")
     print("self-test:", "ALL PASS" if ok else "FAILED")
     return 0 if ok else 1
+
+
+def _cores_arg(v):
+    """CLI 芯数支持 3/4/5/4+1/5芯 等写法；不再被 type=int 截断。"""
+    s = str(v).strip().replace("芯", "")
+    if s in ("3", "4", "5", "4+1"):
+        return s
+    raise argparse.ArgumentTypeError(f"芯数「{v}」不在表6-9口径（3/4/5/4+1）")
 
 
 def main():
     ap = argparse.ArgumentParser(description="19DX101-1 查表引擎")
     sub = ap.add_subparsers(dest="cmd")
     sub.add_parser("defaults")
-    p = sub.add_parser("bv"); p.add_argument("--section", required=True); p.add_argument("--temp", type=int); p.add_argument("--conductors", default="3")
-    p = sub.add_parser("yjv"); p.add_argument("--section", required=True); p.add_argument("--laying", default="空气中"); p.add_argument("--temp", type=int)
-    p.add_argument("--material", default="铜芯"); p.add_argument("--model", default="YJV"); p.add_argument("--cores", type=int, default=3)
+    p = sub.add_parser("bv"); p.add_argument("--section", required=True); p.add_argument("--temp", type=float); p.add_argument("--conductors", default="3")
+    p = sub.add_parser("yjv"); p.add_argument("--section", required=True); p.add_argument("--laying", default="空气中"); p.add_argument("--temp", type=float)
+    p.add_argument("--material", default="铜芯"); p.add_argument("--model", default="YJV"); p.add_argument("--cores", type=_cores_arg, default="3")
     p = sub.add_parser("derate"); p.add_argument("--arrangement"); p.add_argument("--circuits", type=int)
+    p.add_argument("--conduit", action="store_true"); p.add_argument("--outgoing-count", type=int)
     p = sub.add_parser("check"); p.add_argument("--section", required=True); p.add_argument("--In", required=True, type=float)
-    p.add_argument("--Ib", type=float); p.add_argument("--model", default="YJV"); p.add_argument("--cores", type=int, default=3)
-    p.add_argument("--laying", default="空气中"); p.add_argument("--temp", type=int); p.add_argument("--material", default="铜芯")
+    p.add_argument("--Ib", type=float); p.add_argument("--model", default="YJV"); p.add_argument("--cores", type=_cores_arg, default="3")
+    p.add_argument("--laying", default="空气中"); p.add_argument("--temp", type=float); p.add_argument("--material", default="铜芯")
     p.add_argument("--arrangement"); p.add_argument("--circuits", type=int)
     p.add_argument("--conduit", action="store_true"); p.add_argument("--outgoing-count", type=int)
     p = sub.add_parser("motor"); p.add_argument("--kw", required=True, type=float); p.add_argument("--yd", action="store_true")
@@ -658,7 +732,7 @@ def main():
     p.add_argument("--pick"); p.add_argument("--reason")
     p = sub.add_parser("od"); p.add_argument("--model", required=True); p.add_argument("--section", required=True)
     p = sub.add_parser("wire-conduit")
-    p = sub.add_parser("wdz"); p.add_argument("--section", required=True); p.add_argument("--cores", type=int, default=3); p.add_argument("--temp", type=int)
+    p = sub.add_parser("wdz"); p.add_argument("--section", required=True); p.add_argument("--cores", type=_cores_arg, default=3); p.add_argument("--temp", type=float)
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
     if a.self_test:
@@ -670,7 +744,7 @@ def main():
     elif a.cmd == "yjv":
         res = yjv3_ampacity(a.section, a.laying, a.temp, a.material, a.model, a.cores)
     elif a.cmd == "derate":
-        res = derate_factor(a.arrangement, a.circuits)
+        res = derate_factor(a.arrangement, a.circuits, conduit=a.conduit, outgoing_count=a.outgoing_count)
     elif a.cmd == "check":
         res = ampacity_check(a.section, a.In, a.Ib, a.model, a.cores, a.material, a.laying, a.temp, None, a.arrangement, a.circuits,
                              conduit=a.conduit, outgoing_count=a.outgoing_count)

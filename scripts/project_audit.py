@@ -369,11 +369,16 @@ def check_plan_evidence(rows: list[dict], rep: Report) -> None:
     识别等级须与结论一致：指纹确定才可下确定性结论，属性辅助须在判定说明标「待确认」，
     未识别不得判 PASS/FAIL（只计未覆盖）。无平面图元行时不报错（旧台账兼容）。
     """
+    has_tier = bool(rows) and "识别等级" in rows[0]
+    has_ev = bool(rows) and "证据类型" in rows[0]
+    # MUSE 2026-12-24 补充实测：证据类型/识别等级留空不得绕过 G11
     plan_rows = [(i + 2, r) for i, r in enumerate(rows)
-                 if "平面图元" in (r.get("证据类型", "") or "")]
+                 if "平面图元" in (r.get("证据类型", "") or "")
+                 or (has_tier and (r.get("识别等级", "") or "").strip())
+                 or (has_tier and (r.get("坐标", "") or "").strip())]
     if not plan_rows:
         return
-    no_ev, bad_tier = [], []
+    no_ev, bad_tier, blank_tier, blank_ev = [], [], [], []
     for ln, r in plan_rows:
         st = (r.get("状态", "") or "").strip()
         if st in ("PASS", "FAIL"):
@@ -382,7 +387,11 @@ def check_plan_evidence(rows: list[dict], rep: Report) -> None:
                 no_ev.append((ln, r.get("检查项ID"), miss))
             tier = (r.get("识别等级", "") or "").strip()
             why = (r.get("判定说明", "") or "")
-            if "未识别" in tier:
+            if has_ev and not (r.get("证据类型", "") or "").strip():
+                blank_ev.append((ln, r.get("检查项ID")))
+            if has_tier and not tier:
+                blank_tier.append((ln, r.get("检查项ID")))
+            elif "未识别" in tier:
                 bad_tier.append((ln, r.get("检查项ID"), "未识别不得判" + st))
             elif "待确认" in tier and "待确认" not in why:
                 bad_tier.append((ln, r.get("检查项ID"), tier + " 须在判定说明标「待确认」"))
@@ -394,6 +403,10 @@ def check_plan_evidence(rows: list[dict], rep: Report) -> None:
     rep.add("G11", "平面图元识别等级与结论一致（未识别/待确认不得判PASS/FAIL；待确认须标注）",
             not bad_tier, f"不一致 {len(bad_tier)} 条：{bad_tier[:5]}",
             "指纹确定/模板确定才可下确定性结论；待确认（几何相似/同形异义/旧属性辅助）判定说明须写「待确认」；未识别计未覆盖")
+    rep.add("G11", "平面确定性条目证据类型/识别等级不得留空（防绕行）",
+            not blank_ev and not blank_tier,
+            f"证据类型空 {len(blank_ev)} 条：{blank_ev[:5]} / 识别等级空 {len(blank_tier)} 条：{blank_tier[:5]}",
+            "平面类 PASS/FAIL 必须填证据类型与识别等级；留空不得当已通过 G11")
 
 
 CHANNEL_ENUM = {"程序", "视觉", "双通道一致", "冲突待裁决", "人工裁决"}
@@ -599,6 +612,16 @@ def audit(project: Path, full: bool = False) -> Report:
         rep.add("G5", "范围受限未超阈值（强条项不阻塞）", not strong_blocked and not over_limit,
                 f"强条项阻塞 {len(strong_blocked)}：{strong_blocked[:5]}；受限率 {limited_rate}%（阈值20%）",
                 "强条项 BLOCKED/UNREADABLE 或受限率>20% 时，结论须标「范围受限」，不得报完整审查")
+        # MUSE 2026-12-24 补充实测：全表 N/A（含模板理由）或零已审不得当已完成审查出单
+        reviewed = len(in_scope_checked)
+        na_count = len(na_ids & scoped_ids)
+        na_rate = round(na_count / len(scoped_ids) * 100, 1) if scoped_ids else 0.0
+        rep.add("G5", "零审查不得出单（至少1条PASS/FAIL已审）", reviewed > 0,
+                f"已审(PASS+FAIL) {reviewed} 条 / 适用 {len(scoped_ids)} 条；全表 N/A 或 BLOCKED 属零审查",
+                "全表 N/A/BLOCKED/NOT_RUN 不得通过完整出单闸门；须逐条实审或明示范围受限并停出单")
+        rep.add("G5", "N/A比例未超阈值（全表N/A不得当已审）", na_rate <= 50.0,
+                f"N/A {na_count} 条 / 适用 {len(scoped_ids)} 条 = {na_rate}%（阈值50%）",
+                "N/A 超过50%说明绝大部分适用项未实际审查，不得按完整审查出单")
     else:
         # 无适用清单时，至少检查全局 NOT_RUN 并明确降级警告（不算完整审查证明）
         nr = counts.get("NOT_RUN", 0)
@@ -745,6 +768,13 @@ def audit(project: Path, full: bool = False) -> Report:
                 c, a = norm_code(r.get("规范号", "")), (r.get("条文号", "") or "").strip()
                 if c and a:
                     known_pairs.add((c, a))
+        # 库外已核依据白名单（如 GB 51348-2019 7.5.4 ATSE 依据）：仅放行条文存在性，不放宽容错/编造条号
+        wl = ROOT / "references" / "data" / "库外已核依据-白名单.csv"
+        if wl.is_file():
+            for r in read_csv(wl)[0]:
+                c, a = norm_code(r.get("规范号", "")), (r.get("条文号", "") or "").strip()
+                if c and a:
+                    known_pairs.add((c, a))
         # E 类（出处未回填）显式拦截：无规范号无法追溯，与文档口径一致
         e_banned: set[tuple[str, str]] = set()
         for r in lib_rows:
@@ -759,7 +789,8 @@ def audit(project: Path, full: bool = False) -> Report:
             for code_m in re.finditer(r"(?:GB/T|GB|JGJ/T|JGJ|DBJ/T|DBJ|CJJ)\s?\d{2,5}(?:-\d{4})?", basis):
                 code = norm_code(code_m.group(0))
                 tail = basis[code_m.end():]
-                art_m = re.match(r"\s*(\d+\.\d+(?:\.\d+)?)", tail)
+                # 兼容「第7.5.4条第3款」「7.5.4」「7.5.4条」写法（MUSE 2026-12-24 审查：误拦「第」前缀）
+                art_m = re.match(r"\s*第?\s*(\d+\.\d+(?:\.\d+)?)(?:\s*[条款])?", tail)
                 art = art_m.group(1) if art_m else ""
                 out.add((code, art))
             return out
@@ -1343,6 +1374,46 @@ def self_test() -> int:
         ok = len(g14e) >= 2
         print(f"[{'PASS' if ok else 'FAIL'}] 负例·未目视且无原因被拦：{len(g14e)} 错误")
         if not ok:
+            failures += 1
+        # MUSE 2026-12-24 补充实测：G5 全表 N/A 零审查 / G11 留空绕行 / G8「第X条」写法
+        p_na = t / "g5_all_na"
+        mk(p_na,
+           header + "A001,正推131,供配电,GB 55024-2022 4.1.3,DS-01,3,右下,不涉及,N/A,不适用,,不适用理由,是,一-1\n"
+                    "A002,正推131,供配电,GB 55024-2022 4.1.4,DS-01,3,右下,不涉及,N/A,不适用,,不适用理由,是,一-1\n",
+           "检查项ID,来源,适用条件\nA001,正推131,供配电\nA002,正推131,供配电\n")
+        r_na = audit(p_na)
+        g5e = [x for x in r_na.errors if x["gate"] == "G5" and ("零审查" in x["name"] or "N/A比例" in x["name"])]
+        ok = len(g5e) >= 2
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·G5全表N/A零审查被拦：{len(g5e)} 错误")
+        if not ok:
+            failures += 1
+        p_blank = t / "g11_blank_escape"
+        blank_row = p_ok.replace("平面图元,指纹确定,", ",,")
+        mk(p_blank, p_h + blank_row, p_scope)
+        r_blank = audit(p_blank)
+        g11e = [x for x in r_blank.errors if x["gate"] == "G11" and "防绕行" in x["name"]]
+        ok = bool(g11e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·G11证据类型/识别等级留空被拦：{len(g11e)} 错误")
+        if not ok:
+            failures += 1
+        p_art = t / "g8_di_clause"
+        mk(p_art, header + good_row.replace("GB 55024-2022 4.1.3", "GB 55024-2022 第4.1.3条"), p_scope)
+        r_art = audit(p_art)
+        g8e = [x for x in r_art.errors if x["gate"] == "G8"]
+        ok = not g8e
+        print(f"[{'PASS' if ok else 'FAIL'}] 正例·G8「第X条」写法不误拦：{len(g8e)} 错误")
+        if not ok:
+            for x in g8e:
+                print("   ", x["gate"], x["name"], x["detail"])
+            failures += 1
+        p_atse = t / "g8_atse_basis"
+        mk(p_atse, header + good_row.replace("GB 55024-2022 4.1.3", "GB 51348-2019 第7.5.4条第3款"), p_scope)
+        g8e = [x for x in audit(p_atse).errors if x["gate"] == "G8"]
+        ok = not g8e
+        print(f"[{'PASS' if ok else 'FAIL'}] 正例·G8放行已核ATSE依据7.5.4：{len(g8e)} 错误")
+        if not ok:
+            for x in g8e:
+                print("   ", x["gate"], x["name"], x["detail"])
             failures += 1
     print(f"自测结果：{'全部通过' if failures == 0 else str(failures) + ' 项失败'}")
     return 1 if failures else 0

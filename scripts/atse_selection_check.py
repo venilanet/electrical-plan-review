@@ -38,7 +38,7 @@ SIX_STATES = ("PASS", "FAIL", "BLOCKED", "UNREADABLE", "N/A", "NOT_RUN")
 # 判定规则编号 → 检查项名称
 AT_RULES = {
     "AT01": "PC级电流校核（Ie ≥ 1.25×Ic）",
-    "AT02": "PC级短路耐受校核（Icw/Icm ≥ 预期短路电流）",
+    "AT02": "PC级短路耐受校核（Icm ≥ 预期短路峰值Ikp；Icw仅留痕有效值，不直比峰值）",
     "AT03": "CB级消防/应急照明负荷检查（短路保护/过负荷报警/上下级配合）",
     "AT04": "图纸一致性（系统图/设备选型表/设计说明三处型号·级别·Ie·极数）",
     "AT05": "ATSE 识别与双电源箱清单先行",
@@ -212,8 +212,16 @@ def build_calc_index(calc_rows: list[dict], box_map: dict[tuple[str, str], dict]
                 continue  # 缺来源不采信
             idx[k] = {"Ic_A": ic, "来源": f"Ic={fmt(ic)}A（{src}{('；' + basis) if basis else ''}）"}
         elif all(v is not None for v in (pn, kd, cosphi)) and src:
-            phase = (box_map.get(k[1], {}).get("相别") or "L1L2L3").strip()
-            u = 0.38 if phase.count("L") >= 2 or not phase else 0.22
+            # 相别按完整键（图号, 箱号）查；仅当该键缺失且箱号在全套唯一时回退，绝不默认三相掩盖单相
+            info = box_map.get(k)
+            if info is None:
+                same = [v for kk, v in box_map.items() if kk[1] == box]
+                info = same[0] if len(same) == 1 else {}
+            phase = (info.get("相别") or "").strip()
+            if not phase:
+                idx[k] = {"Ic_A": None, "来源": "缺相别（不以默认三相推导，防单相Ic偏小假PASS）"}
+                continue
+            u = 0.38 if phase.count("L") >= 2 else 0.22
             denom = (math.sqrt(3) * u * cosphi) if u == 0.38 else (u * cosphi)
             ic = (pn * kd) / denom  # kW / kV = A，无需再乘1000
             formula = f"Pn×Kd/(√3×0.38×cosφ)" if u == 0.38 else "Pn×Kd/(0.22×cosφ)"
@@ -357,12 +365,14 @@ def evaluate(box: dict, calc_idx: dict, param_idx: dict, three_idx: dict,
         r1["缺项说明"] = "ATSE级别未标注或不是PC/CB（不默认PC或CB）"
     else:
         need = []
-        if ic_info is None:
+        if ic_info is None or ic_info.get("Ic_A") is None:
             need.append("回路计算电流Ic（须来自负荷计算并注明Pn/Kd/cosφ来源；不以负荷电流或开关整定代替）")
         if ie is None:
             need.append("ATSE额定电流Ie（不以开关整定In代替）")
         if need:
             r1["缺项说明"] = "缺：" + "；".join(need)
+            if ic_info and ic_info.get("来源"):
+                r1["Ic来源"] = ic_info["来源"]
         else:
             ic = ic_info["Ic_A"]
             r1["Ic_A"] = fmt(ic)
@@ -394,24 +404,28 @@ def evaluate(box: dict, calc_idx: dict, param_idx: dict, three_idx: dict,
         r2["ATSE接通Icm_kA"] = fmt(icm)
         need = []
         if ikp is None:
-            need.append("回路预期短路电流Ikp（不估算）")
-        if icw is None and icm is None:
-            need.append("ATSE额定短时耐受Icw或短路接通能力Icm（分断能力Icu不可替代）")
+            need.append("回路预期短路电流Ikp（不估算，须注明峰值/有效值口径）")
+        if icm is None:
+            need.append("ATSE额定短路接通能力Icm（峰值口径；仅有效值Icw不得与峰值Ikp直比判PASS，分断能力Icu不可替代）")
         if need:
             r2["缺项说明"] = "缺：" + "；".join(need)
         else:
-            cap = min(x for x in (icw, icm) if x is not None)
-            r2["判定"] = "PASS" if cap + 1e-9 >= ikp else "FAIL"
+            r2["判定"] = "PASS" if icm + 1e-9 >= ikp else "FAIL"
             if r2["判定"] == "FAIL":
-                r2["缺项说明"] = f"耐受/接通能力={fmt(cap)}kA < 预期短路电流={fmt(ikp)}kA"
+                r2["缺项说明"] = f"短路接通能力Icm={fmt(icm)}kA < 预期短路峰值Ikp={fmt(ikp)}kA"
+            if icw is not None:
+                r2["备注"] = f"额定短时耐受Icw={fmt(icw)}kA（有效值，仅留痕不与峰值直比）"
     recs.append(r2)
 
     # AT03 CB 级消防 / 应急照明负荷检查
     load_kind = check_fire_emergency(box)
     r3 = blank_record(box, "AT03")
-    if lv != "CB":
+    if lv == "PC":
         r3["判定"] = "N/A"
         r3["备注"] = "AT03仅适用CB级" + ("" if not load_kind else f"；本箱属{load_kind}")
+    elif lv != "CB":
+        r3["判定"] = "BLOCKED"
+        r3["缺项说明"] = "ATSE级别未标注或不是PC/CB（不默认PC或CB，不得记N/A）"
     elif not load_kind:
         r3["判定"] = "N/A"
         r3["备注"] = "CB级但非消防/应急照明负荷，AT03不适用"
@@ -457,11 +471,11 @@ def evaluate(box: dict, calc_idx: dict, param_idx: dict, three_idx: dict,
 
 def build_problems(recs: list[dict]) -> list[dict]:
     out = []
-    for i, r in enumerate(recs, 1):
+    for r in recs:
         if r["判定"] != "FAIL":
             continue
         out.append({
-            "问题编号": f"AT-{i:03d}",
+            "问题编号": f"AT-{len(out)+1:03d}",
             "问题等级": "B" if r["规则编号"] in ("AT01", "AT02", "AT03") else "C",
             "图纸名称及编号": r["图号"],
             "配电箱编号": r["箱号"],
@@ -703,6 +717,118 @@ def injection_test() -> int:
                        and r4["三处出处"].count("设备选型表:") == 1
                        and r4["三处出处"].count("设计说明:") == 1,
                        f"判定={r4['判定']}, 出处={r4['三处出处']}"))
+
+        def mkcase(tag: str) -> tuple[Path, list[dict]]:
+            dd = root / tag
+            dd.mkdir()
+            _base(dd)
+            return dd, load_csv(dd / "circuits.csv")
+
+        def go(dd: Path) -> list[dict]:
+            run(dd / "circuits.csv", dd / "out", dd / "extra.csv", dd / "calc.csv",
+                dd / "params.csv", dd / "three.csv")
+            return load_csv(dd / "out/ATSE-逐箱逐回路检查记录.csv")
+
+        # 例5 单相 Ic 推导（完整键查相别）：Pn=20kW/Kd=0.9/cosφ=0.9，单相 220V → Ic=90.91A，1.25Ic=113.64>Ie=100 判 FAIL
+        d5, c5 = mkcase("c5_single_phase")
+        c5[0]["相别"] = "L1"
+        write_csv(d5 / "circuits.csv", list(c5[0]), c5)
+        calc = load_csv(d5 / "calc.csv")
+        calc[0].update({"Ic_A": "", "Pn_kW": "20", "Kd": "0.9", "cosφ": "0.9"})
+        write_csv(d5 / "calc.csv", list(calc[0]), calc)
+        r5 = next(r for r in go(d5) if r["规则编号"] == "AT01")
+        checks.append(("例5 单相Ic推导（不默认三相假PASS）",
+                       r5["判定"] == "FAIL" and r5["Ic_A"] == "90.91" and r5["1.25×Ic_A"] == "113.64",
+                       f"判定={r5['判定']}, Ic={r5['Ic_A']}, 1.25Ic={r5['1.25×Ic_A']}"))
+        # 例5b 缺相别不得默认三相
+        d5b, c5b = mkcase("c5b_no_phase")
+        c5b[0]["相别"] = ""
+        write_csv(d5b / "circuits.csv", list(c5b[0]), c5b)
+        calc = load_csv(d5b / "calc.csv")
+        calc[0].update({"Ic_A": "", "Pn_kW": "20", "Kd": "0.9", "cosφ": "0.9"})
+        write_csv(d5b / "calc.csv", list(calc[0]), calc)
+        r5b = next(r for r in go(d5b) if r["规则编号"] == "AT01")
+        checks.append(("例5b 缺相别不默认三相",
+                       r5b["判定"] == "BLOCKED" and "相别" in r5b["Ic来源"],
+                       f"判定={r5b['判定']}, Ic来源={r5b['Ic来源']}"))
+
+        # 例6 AT02 短路接通峰值口径：Icm<Ikp 判 FAIL；仅 Icw（有效值）不直比峰值，判 BLOCKED
+        d6, _ = mkcase("c6_at02_fail")
+        params = load_csv(d6 / "params.csv")
+        params[0]["短路接通能力Icm_kA"] = "10"
+        write_csv(d6 / "params.csv", list(params[0]), params)
+        r6 = next(r for r in go(d6) if r["规则编号"] == "AT02")
+        checks.append(("例6 AT02 Icm<Ikp判FAIL", r6["判定"] == "FAIL" and "Icm" in r6["缺项说明"],
+                       f"判定={r6['判定']}, 缺项={r6['缺项说明']}"))
+        d6b, _ = mkcase("c6b_at02_icw_only")
+        params = load_csv(d6b / "params.csv")
+        params[0]["短路接通能力Icm_kA"] = ""
+        write_csv(d6b / "params.csv", list(params[0]), params)
+        r6b = next(r for r in go(d6b) if r["规则编号"] == "AT02")
+        checks.append(("例6b 仅Icw有效值不直比峰值", r6b["判定"] == "BLOCKED" and "Icm" in r6b["缺项说明"],
+                       f"判定={r6b['判定']}, 缺项={r6b['缺项说明']}"))
+
+        # 例7 CB 消防负荷缺配置 → AT03 BLOCKED（不是 FAIL/N/A）
+        d7, c7 = mkcase("c7_at03_missing")
+        c7[0]["开关"] = "ATSE-100A-4P/CB级"; c7[0]["电箱名称"] = "消防双电源切换箱"
+        write_csv(d7 / "circuits.csv", list(c7[0]), c7)
+        params = load_csv(d7 / "params.csv")
+        params[0]["级别"] = "CB级"
+        write_csv(d7 / "params.csv", list(params[0]), params)
+        three = load_csv(d7 / "three.csv")
+        for r in three:
+            r["级别"] = "CB级"
+        write_csv(d7 / "three.csv", list(three[0]), three)
+        r7 = next(r for r in go(d7) if r["规则编号"] == "AT03")
+        checks.append(("例7 AT03缺保护配置判BLOCKED", r7["判定"] == "BLOCKED" and "缺：" in r7["缺项说明"],
+                       f"判定={r7['判定']}, 缺项={r7['缺项说明'][:60]}"))
+
+        # 例8 AT04 缺设计说明来源 → BLOCKED
+        d8, _ = mkcase("c8_at04_missing")
+        three = [r for r in load_csv(d8 / "three.csv") if r["来源通道"] != "设计说明"]
+        write_csv(d8 / "three.csv", list(three[0]) if three else
+                  ["图号", "箱号", "来源通道", "型号", "级别", "Ie_A", "极数", "出处"], three)
+        r8 = next(r for r in go(d8) if r["规则编号"] == "AT04")
+        checks.append(("例8 AT04缺源判BLOCKED", r8["判定"] == "BLOCKED" and "设计说明" in r8["缺项说明"],
+                       f"判定={r8['判定']}, 缺项={r8['缺项说明']}"))
+
+        # 例9 未识别 ATSE（AT05 BLOCKED）与级别未知（AT01/02/03 不记 N/A）
+        d9, c9 = mkcase("c9_unknown_level")
+        c9[0]["开关"] = "ATSE-100A-4P"
+        write_csv(d9 / "circuits.csv", list(c9[0]), c9)
+        params = load_csv(d9 / "params.csv")
+        params[0]["级别"] = ""
+        write_csv(d9 / "params.csv", list(params[0]), params)
+        three = load_csv(d9 / "three.csv")
+        for r in three:
+            r["级别"] = ""
+        write_csv(d9 / "three.csv", list(three[0]), three)
+        r9 = {r["规则编号"]: r["判定"] for r in go(d9)}
+        checks.append(("例9 级别未知不得记N/A",
+                       all(r9.get(k) == "BLOCKED" for k in ("AT01", "AT02", "AT03")),
+                       f"AT01/02/03={r9.get('AT01')}/{r9.get('AT02')}/{r9.get('AT03')}"))
+        d9b, c9b = mkcase("c9b_unrecognized")
+        c9b[0]["开关"] = "MCB-100A/4P"
+        write_csv(d9b / "circuits.csv", list(c9b[0]), c9b)
+        params = load_csv(d9b / "params.csv")
+        params[0].update({"型号": "", "级别": "", "Ie_A": "", "极数": ""})
+        write_csv(d9b / "params.csv", list(params[0]), params)
+        r9b = next(r for r in go(d9b) if r["规则编号"] == "AT05")
+        checks.append(("例9b 未识别ATSE判BLOCKED", r9b["判定"] == "BLOCKED" and "未识别 ATSE" in r9b["缺项说明"],
+                       f"判定={r9b['判定']}, 缺项={r9b['缺项说明'][:40]}"))
+
+        # 例10 FAIL 问题编号连续（不跳号）
+        d10, _ = mkcase("c10_numbering")
+        calc = load_csv(d10 / "calc.csv"); calc[0]["Ic_A"] = "81"
+        write_csv(d10 / "calc.csv", list(calc[0]), calc)
+        params = load_csv(d10 / "params.csv"); params[0]["短路接通能力Icm_kA"] = "10"
+        write_csv(d10 / "params.csv", list(params[0]), params)
+        run(d10 / "circuits.csv", d10 / "out", d10 / "extra.csv", d10 / "calc.csv",
+            d10 / "params.csv", d10 / "three.csv")
+        probs = build_problems(load_csv(d10 / "out/ATSE-逐箱逐回路检查记录.csv"))
+        checks.append(("例10 FAIL问题编号连续",
+                       len(probs) == 2 and [p["问题编号"] for p in probs] == ["AT-001", "AT-002"],
+                       f"编号={[p['问题编号'] for p in probs]}"))
 
     ok = all(c[1] for c in checks)
     for name, passed, info in checks:

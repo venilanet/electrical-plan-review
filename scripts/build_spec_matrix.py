@@ -2,7 +2,26 @@
 """从规范主库自动生成《电气规范体系对照表》：按审查场景列出应有规范，供加载校验防漏。"""
 import csv
 import os
+import sys
 from collections import defaultdict
+
+# 只读自测 / 严格参数校验（MUSE 2026-12-24 审查阻断项3：--self-test 不得改写仓库文件）
+if len(sys.argv) > 1:
+    if sys.argv[1:] != ["--self-test"]:
+        print("未知参数：" + " ".join(sys.argv[1:]) + "；本脚本仅支持无参重建或 --self-test（只读校验）", file=sys.stderr)
+        sys.exit(2)
+    _root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _main = os.path.join(_root, "references", "data", "规范主库.csv")
+    _out = os.path.join(_root, "references", "规范体系对照表.md")
+    _ok = os.path.isfile(_main) and os.path.isfile(_out)
+    if _ok:
+        with open(_main, encoding="utf-8-sig", newline="") as f:
+            _n = sum(1 for _ in csv.DictReader(f))
+        _ok = _n > 0 and os.path.getsize(_out) > 0
+        print(f"[PASS] 只读自测：规范主库 {_n} 行 / 对照表存在（未写任何文件）")
+    else:
+        print("[FAIL] 只读自测：缺规范主库或规范体系对照表", file=sys.stderr)
+    sys.exit(0 if _ok else 1)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # 技能根目录
 SK = os.path.join(ROOT, "references")
