@@ -3,7 +3,7 @@
 ## 职责
 1. **平面图元审查（3c-3）**：图框逐框拆 → 图例说明提取 → 几何指纹图例映射（识别等级：指纹确定 / 模板确定 / 待确认 / 未识别；旧称「属性辅助」并入待确认）→ 设备清单与间距计算 → 计数口径对账 → 平面类强条按证据类型分流。
 2. **跨专业接口与跨图纸关联（3g 等）**：8 类接口（建筑/结构/给排水/暖通/电梯/消防/工艺/光伏充电）＋消防联动因果矩阵；电气相关对撞项（A3/A4/A6/A7/A9/A12/A13/A14/A17/A18/A19）与 E01~E08 去重成一张对撞表。
-3. **专业固化状态**：目前仅火灾自动报警平面固化；其余 8 专业平面未固化 → 计未覆盖并注明专业。
+3. **专业固化状态（1.0.48 阶段 6 批次 2）**：火灾自动报警平面已固化并按双通道口径复核（122 待确认 + 40 未识别逐类处置）；照明/应急照明/疏散指示平面程序通道已固化（1089 顶层实例、7 类错漏检查清单；G507 程序 PASS 待双通道复核，待使用者核数）；跨专业对撞 CD-01～CD-16 承接 X01～X12；其余专业平面未固化 → 计未覆盖并注明专业，人防/节能/抗震正推规则为 0 维持未覆盖。
 
 ## 输入
 - `instances/texts` JSON（来自 cad-parser）、图框清单、图例表、渲染图（分幅，重叠 15%）
@@ -37,7 +37,8 @@ cad-parser、render-engine、calculation-engine（间距/覆盖计算）、evide
 - 跨专业对撞表每项有状态（命中 / BLOCKED 写缺资料 / N/A 写理由）
 
 ## 现有文件归属
-- `references/平面图审查.md`（双通道口径以 evidence-engine 为准，本文件只写平面落地）
+- `references/平面图审查.md`（双通道口径以 evidence-engine 为准，本文件只写平面落地）、`references/专业平面固化-照明与应急疏散.md`、`references/跨专业关联与对撞表.md`
 - `references/跨专业接口审查.md`、`references/视觉审查清单.md`
-- `scripts/plan_sheets.py`（与 drawing-register 共用）、`scripts/plan_legend.py`、`scripts/plan_mapping.py`、`scripts/plan_devices.py`、`scripts/plan_counts.py`、`scripts/plan_template_match.py`
+- `scripts/plan_sheets.py`（与 drawing-register 共用）、`scripts/plan_legend.py`、`scripts/plan_mapping.py`、`scripts/plan_devices.py`、`scripts/plan_counts.py`、`scripts/plan_template_match.py`、`scripts/plan_disposition.py`、`scripts/plan_lighting_solidify.py`、`scripts/cross_discipline_collision.py`
+- `references/data/平面未匹配块处置清单.csv`、`references/data/照明平面固化-实测基准/`、`references/data/跨专业对撞表-基准.csv`
 - `assets/视觉疑似清单-模板.csv`（与 evidence-engine 共用）

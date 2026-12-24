@@ -63,6 +63,14 @@ jobs:
       - name: 5a4. 九专业规则包生成一致性（阶段 5）
         run: python scripts/build_profession_rulepacks.py --check
 
+      - name: 5a5. 阶段 6 处置清单/照明固化/跨专业对撞自测与校验
+        run: |
+          python scripts/plan_disposition.py --self-test
+          python scripts/plan_disposition.py --check
+          python scripts/plan_lighting_solidify.py --self-test
+          python scripts/cross_discipline_collision.py --self-test
+          python scripts/cross_discipline_collision.py --check
+
       - name: 5b. 规范清单覆盖率（防遗漏）
         run: python scripts/check_spec_coverage.py
 

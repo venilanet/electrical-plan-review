@@ -644,6 +644,63 @@ def check_phase5_layer(root: Path, rep: Report) -> None:
             and "1.0.47" in (root / "CHANGELOG.md").read_text(encoding="utf-8"),
             loc="modules/electrical-specialty/README.md + references/00-导航.md + README.md")
 
+def check_phase6_layer(root: Path, rep: Report) -> None:
+    """X 组：阶段 6 平面固化与跨专业对撞（122/40 处置 + 照明/应急固化 + CD 对撞表）。"""
+    import json as _json
+    scripts = ["plan_disposition.py", "plan_lighting_solidify.py", "cross_discipline_collision.py"]
+    docs = ["references/专业平面固化-照明与应急疏散.md", "references/跨专业关联与对撞表.md"]
+    data = ["references/data/平面未匹配块处置清单-源.csv", "references/data/平面未匹配块处置清单.csv",
+            "references/data/平面未匹配块处置汇总.json",
+            "references/data/照明平面固化-实测基准/照明平面未匹配块处置清单.csv",
+            "references/data/照明平面固化-实测基准/照明平面图错漏检查清单.csv",
+            "references/data/照明平面固化-实测基准/照明平面固化-覆盖五数.json",
+            "references/data/跨专业对撞表-基准.csv"]
+    rep.add("X", "阶段 6 三脚本 + 两份文档 + 基准产物齐全",
+            all((root / "scripts" / s).is_file() for s in scripts)
+            and all((root / d).is_file() for d in docs + data),
+            loc="scripts/plan_disposition.py 等 + references/专业平面固化-照明与应急疏散.md")
+
+    sm = root / "references/data/平面未匹配块处置汇总.json"
+    s = _json.loads(sm.read_text(encoding="utf-8")) if sm.is_file() else {}
+    rep.add("X", "122 待确认 + 40 未识别处置清单核数（8 种/122 + 4 种/40 = 12 种/162，核前计未覆盖）",
+            s.get("总种数") == 12 and s.get("总实例数") == 162
+            and s.get("分组", {}).get("待确认") == {"种数": 8, "实例数": 122}
+            and s.get("分组", {}).get("未识别") == {"种数": 4, "实例数": 40}
+            and "未覆盖" in s.get("核前状态", ""),
+            f"汇总={s}")
+
+    lg = root / "references/data/照明平面固化-实测基准/照明平面固化-覆盖五数.json"
+    d = _json.loads(lg.read_text(encoding="utf-8")) if lg.is_file() else {}
+    lv = d.get("识别等级拆分（设备清单）", {}).get("实例数", {})
+    rep.add("X", "照明/应急固化基准自洽（1089=545+439+105，标志灯 225，G507 程序 PASS 待双通道，G508/G509 BLOCKED）",
+            d.get("顶层实例合计") == 1089 and lv == {"指纹确定": 545, "待确认": 439, "未识别": 105}
+            and d.get("逐层疏散指示标志灯合计") == 225
+            and d.get("平面类强条（实测 3 条）", {}).get("G507") == "PASS"
+            and d.get("平面类强条（实测 3 条）", {}).get("G508") == "BLOCKED"
+            and d.get("平面类强条（实测 3 条）", {}).get("G509") == "BLOCKED"
+            and "待使用者核数" in d and "1.0.39" in d.get("覆盖五数（本批实测，待使用者核数与双通道复核）", {}).get("说明", ""),
+            f"顶层={d.get('顶层实例合计')} 等级={lv}")
+
+    cd = root / "references/data/跨专业对撞表-基准.csv"
+    with open(cd, encoding="utf-8-sig", newline="") as f:
+        cd_rows = list(csv.DictReader(f)) if cd.is_file() else []
+    ids = [r["统一编号"] for r in cd_rows]
+    rep.add("X", "跨专业对撞表 CD-01~CD-16 唯一、不直接归责、无 PASS、缺资料 BLOCKED",
+            len(cd_rows) == 16 and len(set(ids)) == 16 and ids[0] == "CD-01" and ids[-1] == "CD-16"
+            and all(r["状态"] != "PASS" for r in cd_rows)
+            and all(not any(w in r["责任界面（谁提条件/谁落实）"]
+                            for w in ("设计错误", "归责于", "过错", "的责任")) for r in cd_rows)
+            and all(r["缺什么/边界"] for r in cd_rows),
+            f"对撞项={len(cd_rows)}")
+
+    rep.add("X", "阶段 6 文档回写与未固化专业提醒（人防/节能/抗震正推 0 维持未覆盖）",
+            all("1.0.48" in (root / p).read_text(encoding="utf-8")
+                for p in ("SKILL.md", "README.md", "CHANGELOG.md", "references/00-导航.md",
+                          "references/平面图审查.md", "modules/drawing-coordination/README.md"))
+            and "正推规则为 0" in (root / "references/平面图审查.md").read_text(encoding="utf-8"),
+            loc="SKILL.md + README.md + CHANGELOG.md + 00-导航.md + 平面图审查.md")
+
+
 def check_f(root: Path, rep: Report, dates: list[date]) -> list[dict]:
     results = []
     for d in dates:
@@ -1309,6 +1366,7 @@ def main() -> int:
     check_normalization_layer(root, rep)
     check_phase4_layer(root, rep)
     check_phase5_layer(root, rep)
+    check_phase6_layer(root, rep)
     dates_results = check_f(root, rep, dates)
 
     if args.json:

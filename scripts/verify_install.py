@@ -138,6 +138,16 @@ REQUIRED_FILES = [
     "references/专业规则包-05-弱电智能化.md", "references/专业规则包-06-防雷接地.md",
     "references/专业规则包-07-人防.md", "references/专业规则包-08-节能绿建.md",
     "references/专业规则包-09-机电抗震.md",
+    # 1.0.48 阶段 6 平面固化与跨专业对撞
+    "scripts/plan_disposition.py", "scripts/plan_lighting_solidify.py",
+    "scripts/cross_discipline_collision.py",
+    "references/专业平面固化-照明与应急疏散.md", "references/跨专业关联与对撞表.md",
+    "references/data/平面未匹配块处置清单-源.csv", "references/data/平面未匹配块处置清单.csv",
+    "references/data/平面未匹配块处置汇总.json",
+    "references/data/照明平面固化-实测基准/照明平面未匹配块处置清单.csv",
+    "references/data/照明平面固化-实测基准/照明平面图错漏检查清单.csv",
+    "references/data/照明平面固化-实测基准/照明平面固化-覆盖五数.json",
+    "references/data/跨专业对撞表-基准.csv",
 ]
 
 # 必需依赖（缺任一则功能不可用，FAIL）；可选依赖（仅增强，WARN）
@@ -320,6 +330,11 @@ def smoke() -> dict[str, bool | None]:
                                 ("文字视觉差集自测", "text_vision_diff.py", "--self-test"),
                                 ("电箱对照校核自测", "check_panel_registry.py", "--self-test"),
                                 ("模板匹配自测", "plan_template_match.py", "--self-test"),
+                                ("122/40处置清单自测", "plan_disposition.py", "--self-test"),
+                                ("122/40处置清单校验", "plan_disposition.py", "--check"),
+                                ("照明固化基准自测", "plan_lighting_solidify.py", "--self-test"),
+                                ("跨专业对撞表自测", "cross_discipline_collision.py", "--self-test"),
+                                ("跨专业对撞表校验", "cross_discipline_collision.py", "--check"),
                                 ("证据类型标注校验", "tag_evidence_type.py", "--check")]:
             r3 = subprocess.run(
                 [sys.executable, str(SCRIPTS / script), arg],
