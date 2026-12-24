@@ -411,6 +411,7 @@ def check_plan_channel(rows: list[dict], rep: "Report") -> None:
     """
     bad_src, vis_cnt = [], []
     bad_channel, bad_chan_state, bad_conflict, no_channel, bad_consistent = [], [], [], [], []
+    bad_visual_expr = []
     has_channel = bool(rows) and "来源通道" in rows[0]
     for i, r in enumerate(rows):
         st = (r.get("状态", "") or "").strip()
@@ -438,6 +439,12 @@ def check_plan_channel(rows: list[dict], rep: "Report") -> None:
                     bad_conflict.append((i + 2, r.get("检查项ID"), "；".join(reasons)))
             if ch == "双通道一致" and st in ("PASS", "FAIL") and ("冲突" in why or "待裁决" in why):
                 bad_consistent.append((i + 2, r.get("检查项ID"), "双通道一致却写冲突/待裁决"))
+            if ch == "视觉":
+                # 1.0.40 拍板①：视觉单独只允许出疑似/表达类结论（BLOCKED/NOT_RUN 且判定说明标明）
+                if st not in ("BLOCKED", "NOT_RUN"):
+                    bad_visual_expr.append((i + 2, r.get("检查项ID"), f"状态={st}，只允许 BLOCKED/NOT_RUN"))
+                elif not any(k in why for k in ("疑似", "图面表达", "表达类")):
+                    bad_visual_expr.append((i + 2, r.get("检查项ID"), "判定说明未标「疑似」或「图面表达」"))
     if rows and "视觉粗数" in rows[0]:
         for i, r in enumerate(rows):
             if (r.get("视觉粗数", "") or "").strip():
@@ -457,6 +464,9 @@ def check_plan_channel(rows: list[dict], rep: "Report") -> None:
     rep.add("G12", "双通道一致条目不得写冲突/待裁决", not bad_consistent,
             f"违规 {len(bad_consistent)} 条：{bad_consistent[:5]}",
             "双通道一致=可成结论；有冲突就改「冲突待裁决」并置 BLOCKED")
+    rep.add("G12", "视觉独立结论仅限疑似/表达类（BLOCKED/NOT_RUN且判定说明标明）", not bad_visual_expr,
+            f"违规 {len(bad_visual_expr)} 条：{bad_visual_expr[:5]}",
+            "1.0.40 拍板：图面表达类例外下视觉单独只能出疑似/表达类结论（状态 BLOCKED/NOT_RUN，判定说明含「疑似」或「图面表达」）；PASS/FAIL 须双通道一致或人工裁决")
     rep.add("G12", "视觉来源未经复核不得判PASS/FAIL", not bad_src,
             f"违规 {len(bad_src)} 条：{bad_src[:5]}",
             "结论来源填 视觉线索经数据复核 / 视觉线索经人工确认 后才可 PASS/FAIL；否则改 BLOCKED/待确认")
@@ -1218,6 +1228,25 @@ def self_test() -> int:
         g12e = [x for x in r32.errors if x["gate"] == "G12" and "取值合法" in x["name"]]
         ok = bool(g12e)
         print(f"[{'PASS' if ok else 'FAIL'}] 负例·来源通道非法取值被拦：{len(g12e)} 错误")
+        if not ok:
+            failures += 1
+        # 1.0.40 拍板①：图面表达类例外——视觉单独只允许疑似/表达类（BLOCKED/NOT_RUN 且标明）
+        ok_expr = p_ok.replace(",FAIL,不符合,,,", ",BLOCKED,图面表达：连线关系疑似缺母联,待人工确认,,是", 1)
+        p33 = t / "g12d_pos_expr"; mk(p33, g12_h2 + ok_expr[:-1] + ",,,视觉\n", p_scope)
+        r33 = audit(p33)
+        g12e = [x for x in r33.errors if x["gate"] == "G12"]
+        ok = not g12e
+        print(f"[{'PASS' if ok else 'FAIL'}] 正例·视觉图面表达类疑似结论(BLOCKED+标明)过G12：{len(g12e)} 错误")
+        if not ok:
+            for x in g12e:
+                print("   ", x["gate"], x["name"], x["detail"])
+            failures += 1
+        ok_expr_neg = p_ok.replace(",FAIL,不符合,,,", ",BLOCKED,不符合,缺资料,,是", 1)
+        p34 = t / "g12d_neg_expr_nomark"; mk(p34, g12_h2 + ok_expr_neg[:-1] + ",,,视觉\n", p_scope)
+        r34 = audit(p34)
+        g12e = [x for x in r34.errors if x["gate"] == "G12" and "表达类" in x["name"]]
+        ok = bool(g12e)
+        print(f"[{'PASS' if ok else 'FAIL'}] 负例·视觉独立结论未标疑似/表达类被拦：{len(g12e)} 错误")
         if not ok:
             failures += 1
         # G13：配电箱深度审查（3c-4；正例 / 缺汇总 / D级写违反强条+资料不足判确定错误）

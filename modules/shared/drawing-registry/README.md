@@ -25,7 +25,7 @@ project-data（项目目录与标签、问题模型共用口径）
 ## 完成判定
 - 注册表 schema 校验通过，drawing_id 唯一
 - 下游模块引用的图号均可在注册表中找到；未找到报 BLOCKED
-- （阶段 2 落地）`register_ledger.py` 与四表 xlsx 生成器可写可读
+- （阶段 2 已落地）`scripts/register_ledger.py` 写 `图纸注册表.csv/.json`，四表 xlsx 回读校验一致
 
 ## 现有文件归属
 - 阶段 1 新建（无现成脚本；schema 与读写库在阶段 2 由 drawing-register 调用落地）

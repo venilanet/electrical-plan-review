@@ -80,6 +80,9 @@ REQUIRED_FILES = [
     "assets/全范围视觉审查台账-模板.csv", "scripts/visual_coverage_audit.py",
     # 1.0.37 文字漏检差集（图元文字 × 视觉文字，3c-5 补充校验）
     "scripts/text_vision_diff.py",
+    "scripts/extract_titleblock.py", "scripts/register_ledger.py",
+    "assets/图纸注册表-模板.csv", "assets/目录核对表-模板.csv",
+    "assets/图签核对表-模板.csv", "assets/图纸异常清单-模板.csv",
     # 1.0.39 模块索引（逻辑分离，14 份模块说明）+ 双通道冲突清单模板
     "modules/README.md",
     "modules/drawing-register/README.md",

@@ -62,6 +62,7 @@
 |---|---|
 | `build_scope.py`、`build_funnel.py`、`build_spec_matrix.py`、`check_spec_coverage.py`、`tag_evidence_type.py`、`build_fulltext_augment.py`、`sync_spec_stats.py`、`search_local_spec.py` | standards-engine |
 | `plan_sheets.py` | drawing-register（图框部分）＋ drawing-coordination |
+| `extract_titleblock.py`、`register_ledger.py` | drawing-register（图签字段抽取、注册表/目录图签核对/四表 xlsx） |
 | `plan_legend.py`、`plan_mapping.py`、`plan_devices.py`、`plan_counts.py`、`plan_template_match.py` | drawing-coordination |
 | `extract_panel_circuits.py`、`check_panel_circuits.py`、`extract_panel_registry.py`、`check_panel_registry.py`、`panel_deep_audit.py` | panel-deep-audit |
 | `render_vector_pdf.py` | render-engine |
@@ -76,6 +77,7 @@
 | `审查执行台账-模板.csv`、`全范围视觉审查台账-模板.csv`、`视觉疑似清单-模板.csv`、`适用检查项清单-模板.csv` | evidence-engine |
 | `配电系统图-电箱回路清单-模板.csv`、`配电箱深度审查-*-模板.csv`（4 张） | panel-deep-audit |
 | `意见单模板-A.md`、`意见单模板-B.md`、`电气专业审查意见单-空白模板.md` | report-engine |
+| `图纸注册表-模板.csv`、`目录核对表-模板.csv`、`图签核对表-模板.csv`、`图纸异常清单-模板.csv` | drawing-register |
 
 ## 四、约束
 

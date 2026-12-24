@@ -925,10 +925,59 @@ def check_modules_layer(root: Path, rep: Report) -> None:
     rep.add("R", "台账模板含 来源通道 列与冲突清单模板",
             "来源通道" in tpl and (root / "assets/双通道冲突清单-模板.csv").is_file(),
             loc="assets/", fix="补 来源通道 列与 双通道冲突清单-模板.csv")
+    rep.add("R", "1.0.40 拍板回写：图面表达类例外（视觉仅疑似/表达类，PASS/FAIL须双通道一致或人工裁决）",
+            all(k in pd for k in ("图面表达类例外", "疑似/表达类结论", "PASS/FAIL 只来自"))
+            and all(k in vs for k in ("疑似/表达类结论", "1.0.40 拍板", "双通道一致"))
+            and all(k in lg for k in ("1.0.40 拍板", "疑似/表达类结论", "旧产物不重标"))
+            and all(k in sk for k in ("图面表达类例外", "疑似/表达类结论", "人工裁决")),
+            loc="references/ + SKILL.md", fix="回写 1.0.40 拍板：视觉图面表达类仅疑似/表达类结论，PASS/FAIL 须双通道一致或人工裁决")
     pa = (root / "scripts/project_audit.py").read_text(encoding="utf-8")
     rep.add("R", "G12 含新口径拦截（来源通道枚举/冲突待裁决不得PASS/FAIL/视觉单独不得判）",
-            all(k in pa for k in ("CHANNEL_ENUM", "冲突待裁决", "双通道一致", "人工裁决")),
+            all(k in pa for k in ("CHANNEL_ENUM", "冲突待裁决", "双通道一致", "人工裁决", "表达类")),
             loc="scripts/project_audit.py", fix="恢复 G12 新口径检查")
+
+
+# ---------------------------------------------------------------- T 图纸注册与三源核对（1.0.40 阶段 2）
+def check_drawing_register_layer(root: Path, rep: Report) -> None:
+    """1.0.40：drawing-register 阶段 2 产出（图签字段/注册表/三源核对/四表/异常三态）。"""
+    files = [
+        "scripts/extract_titleblock.py", "scripts/register_ledger.py",
+        "assets/图纸注册表-模板.csv", "assets/目录核对表-模板.csv",
+        "assets/图签核对表-模板.csv", "assets/图纸异常清单-模板.csv",
+    ]
+    miss = [f for f in files if not (root / f).is_file()]
+    rep.add("T", "阶段 2 图纸注册脚本与四表模板齐全", not miss, f"缺 {miss[:4]}",
+            loc="scripts/ + assets/", fix="恢复 extract_titleblock.py / register_ledger.py 与四张模板")
+    et_p = (root / "scripts/extract_titleblock.py").read_text(encoding="utf-8")
+    rl_p = (root / "scripts/register_ledger.py").read_text(encoding="utf-8")
+    rep.add("T", "图签字段抽取与三源核对实现完整（含四表 xlsx 与自测）",
+            all(k in et_p for k in ("extract_frame", "DNO_RE", "字段来源"))
+            and all(k in rl_p for k in ("parse_directory", "check_consistency", "write_xlsx",
+                                        "ANOMALY_STATUS", "--self-test", "bench")),
+            loc="scripts/", fix="恢复 extract_titleblock/register_ledger 核心函数")
+    rep.add("T", "异常三态口径（确定异常/疑似异常/待人工，疑似与待人工不得自动判 FAIL）",
+            all(k in rl_p for k in ("确定异常", "疑似异常", "待人工", "STATUS_TO_SIX"))
+            and all(k in (root / "modules/drawing-register/README.md").read_text(encoding="utf-8")
+                    for k in ("确定异常", "疑似异常", "待人工", "不得自动判 FAIL")),
+            loc="scripts/register_ledger.py + modules/drawing-register/README.md",
+            fix="异常三态映射仅登记表参考，疑似/待人工不得自动判 FAIL")
+    hdr = (root / "assets/图纸注册表-模板.csv").read_text(encoding="utf-8-sig").splitlines()[0]
+    ex_hdr = (root / "assets/图纸异常清单-模板.csv").read_text(encoding="utf-8-sig").splitlines()[0]
+    rep.add("T", "四表模板表头含注册表核心字段与异常三态字段",
+            all(k in hdr for k in ("drawing_id", "专业", "图号", "图名", "文件名", "来源文件",
+                                   "图框序号", "坐标范围", "版本日期", "设计阶段", "状态"))
+            and all(k in ex_hdr for k in ("异常类型", "异常状态", "对应六态", "需人工复核")),
+            loc="assets/", fix="按 REG_FIELDS/ANOM_FIELDS 对齐模板表头")
+    sk = (root / "SKILL.md").read_text(encoding="utf-8")
+    rep.add("T", "SKILL 工作流第 1 步接入图纸注册脚本与四表",
+            all(k in sk for k in ("extract_titleblock.py", "register_ledger.py", "图纸目录图签四表.xlsx",
+                                  "确定异常/疑似异常/待人工", "不进正式意见单")),
+            loc="SKILL.md", fix="第 1 步补 scripts 与四表产物")
+    rm = (root / "README.md").read_text(encoding="utf-8")
+    rep.add("T", "README/模块索引登记阶段 2 产物",
+            "图纸注册与三源核对" in rm and "register_ledger.py" in
+            (root / "modules/README.md").read_text(encoding="utf-8"),
+            loc="README.md + modules/README.md", fix="补阶段 2 能力与文件归属")
 
 
 def main() -> int:
@@ -975,6 +1024,7 @@ def main() -> int:
     check_panel_layer(root, rep)
     check_plan_layer(root, rep)
     check_modules_layer(root, rep)
+    check_drawing_register_layer(root, rep)
     dates_results = check_f(root, rep, dates)
 
     if args.json:

@@ -41,6 +41,9 @@ jobs:
       - name: 5. 项目级闸门正负例自测
         run: python scripts/project_audit.py --self-test
 
+      - name: 5a. 图纸注册与三源核对自测（阶段 2）
+        run: python scripts/register_ledger.py --self-test
+
       - name: 5b. 规范清单覆盖率（防遗漏）
         run: python scripts/check_spec_coverage.py
 
