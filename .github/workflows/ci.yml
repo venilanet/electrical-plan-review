@@ -104,6 +104,12 @@ jobs:
           python scripts/benchmark_eval.py --case benchmark/case-02-配电箱金标
           test -s benchmark/case-02-配电箱金标/14行逐行核清单.csv
 
+      - name: 5c5. 真图试运行适配脚本自测（1.0.51）
+        run: |
+          for s in plan_sheets_text catalog_titleblock_check extract_panel_circuits_grid audit_circuits_grid plan_sheet_inventory init_ledger_from_scope; do
+            python scripts/$s.py --self-test
+          done
+
       - name: 5d. Benchmark 评测（零基线 + 确定性非零基线，每版必跑）
         run: |
           python scripts/benchmark_eval.py

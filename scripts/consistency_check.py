@@ -807,6 +807,29 @@ def check_phase7_gate_layer(root: Path, rep: Report) -> None:
             loc="references/成果三件与质量闸门.md + SKILL.md + README.md + CHANGELOG.md")
 
 
+def check_trial_run_layer(root: Path, rep: Report) -> None:
+    """AA 组：1.0.51 真图试运行适配脚本与工具缺陷修复留痕。"""
+    adapters = ("plan_sheets_text", "catalog_titleblock_check", "extract_panel_circuits_grid",
+                "audit_circuits_grid", "plan_sheet_inventory", "init_ledger_from_scope")
+    ok = all((root / "scripts" / f"{s}.py").is_file()
+             and "--self-test" in (root / "scripts" / f"{s}.py").read_text(encoding="utf-8")
+             for s in adapters)
+    rep.add("AA", "真图试运行 6 个通用适配脚本齐备且带自测", ok,
+            loc="scripts/plan_sheets_text.py 等 6 个适配脚本")
+    et = (root / "scripts" / "extract_titleblock.py").read_text(encoding="utf-8")
+    rl = (root / "scripts" / "register_ledger.py").read_text(encoding="utf-8")
+    rep.add("AA", "真图暴露的两处工具缺陷已修（图号逐字锚定 / frames_csv 接入 + rec 笔误）",
+            "图号来源层" in et and "图框清单锚定" in et
+            and "frames_csv" in rl and 'r["状态"] = "异常"' in rl,
+            loc="scripts/extract_titleblock.py + scripts/register_ledger.py")
+    rep.add("AA", "1.0.51 回写与 CI 自测纳入",
+            "1.0.51" in (root / "CHANGELOG.md").read_text(encoding="utf-8")
+            and "1.0.51" in (root / "README.md").read_text(encoding="utf-8")
+            and all(s in (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+                    for s in adapters),
+            loc="CHANGELOG.md + README.md + .github/workflows/ci.yml")
+
+
 def check_f(root: Path, rep: Report, dates: list[date]) -> list[dict]:
     results = []
     for d in dates:
@@ -1475,6 +1498,7 @@ def main() -> int:
     check_phase6_layer(root, rep)
     check_phase6_batches_layer(root, rep)
     check_phase7_gate_layer(root, rep)
+    check_trial_run_layer(root, rep)
     dates_results = check_f(root, rep, dates)
 
     if args.json:

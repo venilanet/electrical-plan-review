@@ -32,7 +32,7 @@ _CANON = {
     "图号": "图号", "图纸编号": "图号",
     "图名": "图名", "图纸名称": "图名",
     "工程名称": "工程名称", "项目名称": "工程名称",
-    "子项名称": "子项名称", "子项": "子项名称", "单体名称": "子项名称",
+    "子项名称": "子项名称", "子项": "子项名称", "单体名称": "子项名称", "子工程名称": "子项名称",
     "建设单位": "建设单位", "开发单位": "建设单位", "业主单位": "建设单位",
     "设计阶段": "设计阶段",
     "比例": "比例", "比例尺": "比例",
@@ -43,7 +43,7 @@ _CANON = {
     "专业": "专业",
     "项目负责人": "项目负责人",
     "专业负责人": "专业负责人",
-    "设计号": "设计号",
+    "设计号": "设计号", "业务号": "业务号", "版本": "版本", "版本号": "版本",
     "共张": "共张", "张数": "张数",
     "会签": "会签",
 }
@@ -169,17 +169,20 @@ def _pair_labels(inside: list[dict], frame: tuple[float, float, float, float]) -
 
 
 def _find_dno(inside: list[dict], fallback: str = "") -> dict | None:
-    """定位本框图号文字对象：优先与 fallback 相同；否则取图签区（右下/底部）候选。"""
+    """定位本框图号文字对象：优先与 fallback 逐字相同；否则取图签区（右下/底部）候选。"""
     fb = (fallback or "").strip().upper()
-    hits = [t for t in inside if DNO_RE.fullmatch(t["text"].strip().upper())]
-    if not hits:
-        return None
     if fb:
-        same = [t for t in hits if t["text"].strip().upper() == fb]
+        # 逐字精确匹配优先，不受 DNO_RE 限制（如 D-XF1 / D-SM1 这类字母-字母数字图号）
+        same = [t for t in inside if t["text"].strip().upper() == fb]
         if same:
             # 若有重复（目录页行与图签），取最靠近右下的一个
             return max(same, key=lambda t: (t["cx"], -t["cy"]))
-        # fallback 不在（例如改名后），继续按位置挑
+    # 排除设计单位资质证编号（如 A144066189）：字母+6 位以上长数字
+    hits = [t for t in inside
+            if DNO_RE.fullmatch(t["text"].strip().upper())
+            and not re.fullmatch(r"[A-Z]{1,3}\d{6,}", t["text"].strip().upper())]
+    if not hits:
+        return None
     # 图签图号一般在右下区域：cx 大、cy 低；排除明显表格行
     mx = sum(t["cx"] for t in inside) / max(len(inside), 1)
     my = sum(t["cy"] for t in inside) / max(len(inside), 1)
@@ -299,7 +302,18 @@ def extract_frame(frame: dict, texts: list[dict], dno_fallback: str = "") -> dic
     fields: dict[str, str] = {}
     srcs: dict[str, str] = {}
 
-    dno_obj = _find_dno(inside, dno_fallback or str(frame.get("图号") or ""))
+    dno_anchored = str(frame.get("图号来源层") or "").strip()
+    if dno_anchored and str(frame.get("图号") or "").strip():
+        want = str(frame["图号"]).strip().upper()
+        dno_obj = next((t for t in inside if t["text"].strip().upper() == want), None)
+        if dno_obj is None:
+            # 图签文字落在图框块边界外时，不猜测其他图号，直接沿用上游锚定值
+            dno_obj = {"text": str(frame["图号"]).strip(), "cx": box[2], "cy": box[1]}
+            srcs["图号"] = f"图框清单锚定（{dno_anchored}，文字在图框块外）"
+        else:
+            srcs["图号"] = f"图框清单锚定（{dno_anchored}）"
+    else:
+        dno_obj = _find_dno(inside, dno_fallback or str(frame.get("图号") or ""))
     pairs = _pair_labels(inside, box)
     paired_value_ids = {id(v) for _, _, _, v in pairs}
     # 只接受图签区附近的标签配对（排除平面图内会签表/说明表格的同名标签）
@@ -313,18 +327,26 @@ def extract_frame(frame: dict, texts: list[dict], dno_fallback: str = "") -> dic
         fields[field] = val
         srcs[field] = "图签标签配对"
 
-    # 图号：优先图签位置锚定的 DNO 文字对象（防表格/正文同名标签误配）
-    if dno_obj is not None:
+    # 图号：上游锚定优先；否则用图签位置锚定的 DNO 文字对象（防表格/正文同名标签误配）
+    if "图号" not in srcs and dno_obj is not None:
         fields["图号"] = dno_obj["text"].strip()
         srcs["图号"] = "图签位置锚定"
-    elif not fields.get("图号"):
-        pass
 
-    # 图名：优先按图号邻域锚定；锚定不到才用标签配对结果
-    title = _extract_title(inside, dno_obj, box, paired_value_ids)
-    if title:
-        fields["图名"] = title
-        srcs["图名"] = "图签位置锚定"
+    # 图名：若上游图框清单已带经图层锚定的图名（plan_sheets_text.py 的 `图名来源层` 列），
+    # 直接采用并标来源，不再在图号邻域猜测；旧上游无该列时沿用原锚定逻辑。
+    anchored = str(frame.get("图号来源层") or "").strip()
+    if anchored:
+        # 上游已做文字锚定：有图名则采用，无图名则留空待人工核，不再邻域猜测
+        if str(frame.get("图名") or "").strip():
+            fields["图名"] = str(frame["图名"]).strip()
+            srcs["图名"] = f"图框清单锚定（{frame.get('图名来源层') or '上游'}）"
+        else:
+            srcs["图名"] = "未锚定（待人工核）"
+    else:
+        title = _extract_title(inside, dno_obj, box, paired_value_ids)
+        if title:
+            fields["图名"] = title
+            srcs["图名"] = "图签位置锚定"
 
     # 无标签模板其余字段
     if dno_obj is not None:

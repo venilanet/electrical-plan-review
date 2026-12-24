@@ -132,6 +132,7 @@ agent_created: true
 - 正推 131 项与反查 143 项是通用清单，特殊项目（医疗、数据中心、人防、防爆、轨交、广电）专项条款偏薄，须按类型补专项规范。
 - 主库 236 条（字段 A `待核实`、字段 B `已核原书`/`待核原书` 统计以 `sync_spec_stats.py` 为准）；GB 55038-2025 住宅规范等电气章节条文号未核到原书，不得编造。
 - 示例载流量/开关表仅演示；DWG 解析依赖本机 `maiyulao-cad`（缺则 PDF 兜底并声明）；不内置 OCR，转曲图靠视觉辨认并声明「小字可能误读，须放大复核原图」；不替代法定审查机构与注册人员签字。
+- **1.0.51 真图试运行适配**：多图拼版、非 E-文字图签层、列对齐表格型系统图走 `scripts/plan_sheets_text.py`、`catalog_titleblock_check.py`、`extract_panel_circuits_grid.py`、`audit_circuits_grid.py`、`plan_sheet_inventory.py`、`init_ledger_from_scope.py`；`register_ledger.py` 支持 `frames_csv` 接入上游图框清单。未建立图例指纹映射与视觉双通道前，平面清点全计待确认、平面类强条不判 PASS/FAIL；缺计算书/他专业图时 G5 受限率与成果闸门如实报错、不出单。
 
 ## 七、资源入口
 

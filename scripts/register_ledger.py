@@ -202,7 +202,17 @@ def build_registry(manifest: dict, base_dir: Path) -> dict:
             blocks = tuple(blocks)
         else:
             blocks = tuple(dict.fromkeys(list(ps.auto_frame_blocks(ins)) + list(ps.FRAME_BLOCKS_DEFAULT)))
-        frames = ps.extract(ins, tx_plan, blocks, item.get("dno_layer", "E-文字"))
+        # 可选：上游已用文字锚点重建可靠图框清单（如 plan_sheets_text.py）时直接采用，
+        # 避免非标准图签层导致 ps.extract 漏图号/重复双框；缺省仍走原 ps.extract。
+        frames_csv = item.get("frames_csv")
+        if frames_csv:
+            fp = Path(frames_csv)
+            if not fp.is_absolute():
+                fp = base_dir / fp
+            with fp.open(encoding="utf-8-sig", newline="") as f:
+                frames = list(csv.DictReader(f))
+        else:
+            frames = ps.extract(ins, tx_plan, blocks, item.get("dno_layer", "E-文字"))
         sha = item.get("sha256") or (_sha256(src) if src.is_file() else "")
         file_dno = _filename_dno(file_name)
         disc_fallback = item.get("discipline", "电气")
@@ -416,7 +426,7 @@ def check_consistency(records: list[dict], directories: list[dict]) -> tuple[lis
                                f"已收图签 {r['图号']}「{r['图名']}」未出现在图纸目录中",
                                "注册表有图框/图签，但目录页无该图号条目", r,
                                suggest="核对目录是否漏列/旧版或该图是否应作废")
-                rec["状态"] = "异常"
+                r["状态"] = "异常"
                 rec_dir_status.setdefault(r["drawing_id"], ("图签有_目录无", aid))
     else:
         add_anom("无图纸目录页", "待人工",

@@ -361,6 +361,12 @@ def smoke() -> dict[str, bool | None]:
                                 ("防雷接地固化自测", "plan_grounding_solidify.py", "--self-test"),
                                 ("弱电与空规则包边界自测", "plan_weak_solidify.py", "--self-test"),
                                 ("成果三件与G15~G20闸门自测", "deliverable_gate.py", "--self-test"),
+                                ("文字锚点图框重建自测", "plan_sheets_text.py", "--self-test"),
+                                ("目录图签双列核对自测", "catalog_titleblock_check.py", "--self-test"),
+                                ("列对齐回路提取自测", "extract_panel_circuits_grid.py", "--self-test"),
+                                ("回路候选查表校核自测", "audit_circuits_grid.py", "--self-test"),
+                                ("逐图平面清点自测", "plan_sheet_inventory.py", "--self-test"),
+                                ("范围受限台账初始化自测", "init_ledger_from_scope.py", "--self-test"),
                                 ("金标case-02未锁定闸门", "benchmark_eval.py", "--case benchmark/case-02-配电箱金标"),
                                 ("证据类型标注校验", "tag_evidence_type.py", "--check")]:
             r3 = subprocess.run(
