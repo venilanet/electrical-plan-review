@@ -1063,7 +1063,7 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
              f"{data_dir}/人工复核记录.csv",
              ] + [f"{data_dir}/{n}" for n in csv_names]
     miss = [f for f in files if not (root / f).is_file()]
-    rep.add("V", "阶段 4 脚本/表库/文档/金标文件齐全（23 项：4 脚本 + 11 表 CSV + 人工复核记录 + meta + 校验结果 + 2 文档 + 金标 2 件）",
+    rep.add("V", "阶段 4 脚本/表库/文档/金标文件齐全（26 项：5 脚本 + 11 表 CSV + 人工复核记录 + 保护管选择 CSV + 穿管.pdf + meta + 校验结果 + 2 文档 + 金标 2 件）",
             not miss, f"缺 {miss[:4]}", loc="scripts/ + references/data/19DX101-1/ + benchmark/case-02-配电箱金标/",
             fix="恢复阶段 4 新增脚本、19DX101-1 表库 11 份 CSV 与元数据、两份参考文档、金标答案集与说明")
 
@@ -1103,6 +1103,14 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
                 and "1.0" in str(d.get("multicircuit_derate_rule", ""))
                 and "以图纸为准" in json.dumps(d, ensure_ascii=False),
                 f"defaults={d}")
+        rep.add("V", "保护管选择表（使用者整理版）逐格展开 78 行且穿管校核规则写明放大一级不判错",
+                (root / "references/data/保护管选择-使用者整理版.csv").is_file()
+                and (root / "references/data/穿管.pdf").is_file()
+                and len(list(csv.DictReader((root / "references/data/保护管选择-使用者整理版.csv").open(encoding="utf-8-sig")))) == 78
+                and all(k in (root / "scripts/lookup_conduit.py").read_text(encoding="utf-8")
+                        for k in ("放大一级不判错", "FAIL", "BLOCKED", "3(1x16)")),
+                loc="references/data/保护管选择-使用者整理版.csv + scripts/lookup_conduit.py",
+                fix="恢复使用者整理版保护管选择表与穿管校核脚本")
         rep.add("V", "缺表与缺截图如实登记（表6.34/6.35 6-29 补图未到达、表6-9 截图未落盘、表9.3-16 待确认）",
                 "T6.34_6.35_WIRE_CONDUIT" in miss_ids
                 and any("6-29" in json.dumps(m, ensure_ascii=False) for m in mt)
@@ -1128,7 +1136,7 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
             all(k in lk for k in ("4+1", "芯按三芯表", "WDZ-BYJ 为 90℃绝缘，不得与 BV 70℃ 表混查",
                                   "WDZ_CORE_GROUP", "wdz_byj_ampacity", "wdz_byj_check",
                                   "表6.34/表6.35", "BLOCKED", "管敷设按1", "单回路出线不降容",
-                                  "outgoing_count")),
+                                  "outgoing_count", "YTTW", "矿物绝缘", "按 YJV 表查")),
             loc="scripts/lookup_19dx101.py", fix="保留三芯/4·5·4+1 芯口径、70/90℃ 不混查、WDZ 芯数映射与缺表拦截")
     rep.add("V", "lookup_19dx101.py 新增表9.3-16 WDZ-BYJ 90℃ 穿管查表 + 芯数映射（3→二线 / 4→三线 / 5→四线）与自测",
             all(k in lk for k in ("表9.3-16", "每管二线靠墙", "每管三线靠墙", "每管四线靠墙",
@@ -1145,7 +1153,7 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
     rep.add("V", "recalc_circuits_19dx101.py 逐回路复核留痕原因码且原判定不被静默覆盖（综合判定列）",
             all(k in rc for k in ("REASON", "综合判定", "原因码", "建议补表", "默认口径", "argparse",
                                   "系数依据", "outgoing_count", "conduit", "人工复核", "PASS(人工复核)",
-                                  "人工复核记录.csv", "人工复核通过清单.csv")),
+                                  "人工复核记录.csv", "人工复核通过清单.csv", "YTTW", "矿物绝缘", "lookup_conduit", "管径校核", "最小管径_SC_mm")),
             loc="scripts/recalc_circuits_19dx101.py", fix="恢复真实回路复核脚本与综合判定列")
     tp = (root / "scripts/panel_topology.py").read_text(encoding="utf-8")
     rep.add("V", "panel_topology.py 上下级拓扑（边只来自回路去向、不猜连线；断链/双上级/重复编号/缺失编号列疑似待人工）",
@@ -1192,9 +1200,9 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
     doc_lk = (root / "references/19DX101-1查表与计算口径.md").read_text(encoding="utf-8")
     rep.add("V", "模块索引/导航/data README/README 登记阶段 4 脚本与表库",
             all(k in mr for k in ("lookup_19dx101.py", "validate_19dx101_tables.py",
-                                  "recalc_circuits_19dx101.py", "panel_topology.py"))
+                                  "recalc_circuits_19dx101.py", "panel_topology.py", "lookup_conduit.py"))
             and "19DX101" in d6 and "19DX101-1" in rdm
-            and "19DX101" in rm and "1.0.45" in rm,
+            and "19DX101" in rm and "1.0.46" in rm,
             loc="modules/README.md + references/00-导航.md + references/data/README.md + README.md",
             fix="回写阶段 4 脚本归属与能力行")
     rep.add("V", "两份阶段 4 参考文档写明九项错漏检查与查表口径（含不猜连线/金标未锁定不报准确率）",
@@ -1205,9 +1213,9 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
             fix="九项错漏检查逐项列表并挂图号/回路号")
     rep.add("V", "查表口径文档写明默认口径、缺表拦截、4/5芯与WDZ映射及真实回路复核结论（不凭记忆补数）",
             all(k in doc_lk for k in ("35", "0.72", "YJY", "BLOCKED", "不猜", "表6.34", "桥架",
-                                      "表9.3-16", "每管二线", "每管四线", "4 芯/5 芯/4+1 芯", "88/117",
+                                      "表9.3-16", "每管二线", "每管四线", "4 芯/5 芯/4+1 芯", "90/117",
                                       "管敷设", "单回路出线", "人工复核", "PASS(人工复核)", "差 0.36A",
-                                      "人工复核记录.csv")),
+                                      "人工复核记录.csv", "90/117", "保护管选择-使用者整理版.csv")),
             loc="references/19DX101-1查表与计算口径.md", fix="补默认口径/缺表/纪律/表9.3-16 与重跑结果")
 
 

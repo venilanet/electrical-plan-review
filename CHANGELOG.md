@@ -1,5 +1,16 @@
 # 更新日志
 
+## 1.0.46 · 矿物绝缘电缆按 YJV 表查 + 使用者整理版《穿管.pdf》保护管选择表 / 项目A 能查表 90 条
+
+> 使用者 2026-12-24 阶段 4 批复：「阶段 4 验收通过，进入阶段 5；穿管表补图随后，发矿物绝缘电缆按 YJV 表查」（附《穿管.pdf》保护管选择对照表一页，非 19DX101-1 表6.34/6.35，不混入库）。
+
+- `lookup_19dx101.py`：`yjv3_ampacity` 增矿物绝缘型号（`YTTW`/`BTTZ`/`BBTRZ`/`BTTQ`/`BTTV`）→ 表6-9 YJV 映射，`查表坐标` 与 `notes` 留痕「按 YJV 表查」，不编造矿物绝缘专用表；`ampacity_check` step1 输入补 `型号`/`芯数`。
+- `recalc_circuits_19dx101.py`：`classify` 将矿物绝缘归 `cable`、`coverage` 不再返 R3，`查表方法` 写「矿物绝缘 … 按 YJV 表查（使用者 2026-12-24 批复口径）」；R3 说明改为「其他型号」，R3 实得 0。
+- 项目A 117 条重跑：**能查表 90/117（76.9% / 非 N/A 91.8%）**；本次校核 PASS 88 / FAIL 2（临界，人工复核通过）/ BLOCKED 8 / N/A 19；原因码 OK 90、R4 8、R5 19；新判 PASS 59 + 人工复核通过 2 = 61，新判 FAIL 0；综合 PASS 59 / PASS(人工复核) 2 / FAIL 29 / BLOCKED 8 / N/A 19。
+- 两条原 R3（`NW-YTTW-BT-5*10-FT/WFS`）查表 10mm² 35℃ 空气中=72A ×0.72=51.84A ≥ In 32A → PASS。
+- **保护管选择表入库与管径校核**：使用者追加《穿管.pdf》「保护管选择」并明确「这个是我整理过的，比较直观一点。按照这个来就行」→ 逐格展开 78 行 `references/data/保护管选择-使用者整理版.csv`（源 PDF `references/data/穿管.pdf`）；新增 `scripts/lookup_conduit.py`（`conduit_min`/`conduit_check`，`--self-test` 11 项 ALL PASS）：标注管径 < 最小 SC 管径 → FAIL 并给最小值，≥ → PASS（放大一级不判错），JDG/PC/SC 按公称直径对照，表外/未标管 → BLOCKED 不估数；支持 `3(1x16)` 写法。`recalc_circuits_19dx101.py` 新增 `管径校核`/`最小管径_SC_mm`/`标注管径_mm`/`管径依据` 四列，管径 FAIL 一律判 FAIL。项目A 62 条标管回路 → **PASS 61 / BLOCKED 1（`5*16` 电线三相回路表外）/ FAIL 0**，未新增 FAIL。表6.34/6.35 原图未到达，状态改 `SUPERSEDED_BY_USER_TABLE`，不冒称原表号。
+- 自测：`lookup_19dx101.py --self-test` **56 项 ALL PASS**（新增矿物绝缘 3 项）、`lookup_conduit.py --self-test` **11 项 ALL PASS**；文档同步；`meta.json` 登记批复口径。
+
 ## 1.0.45 · 临界 0.36A 两条人工复核通过（新判 FAIL 0；综合 PASS 57 + 人工复核 2 / FAIL 29）
 
 > 基线 1.0.44（`9dbb122`）；使用者 2026-12-24 复核：「3APB1 进线、3APA1 进线：WDZC-YJY-4x185+1x95 MR WS…314.64A < In 315A（差 0.36A，临界）这个给过，没有问题」。

@@ -125,17 +125,22 @@ def yjv3_ampacity(section, laying="空气中", temp=None, material="铜芯", mod
     notes = []
     import re as _re
     m_raw = str(model).upper().replace(" ", "").replace("-B1", "")
+    mineral = any(tok in m_raw for tok in ("YTTW", "BTTZ", "BBTRZ", "BTTQ", "BTTV"))
     mm = _re.search(r"(YJLY|YJLV|YJY|YJV)$", m_raw)
     if mm:
         m = mm.group(1)
+    elif mineral:
+        # 使用者 2026-12-24 批复：矿物绝缘电缆按 YJV 表查（留痕，不编造矿物绝缘专用表）
+        m = "YJV"
+        notes.append(f"矿物绝缘电缆 {model} 按 YJV 表查（使用者 2026-12-24 批复口径，非矿物绝缘专用载流量表）")
     else:
         m = m_raw
     if m in ("YJY", "YJLY"):
         notes.append("YJY 按 YJV 表（默认口径）" if m == "YJY" else "YJLY 按 YJLV 表（默认口径）")
         m = "YJV" if m == "YJY" else "YJLV"
     elif m not in ("YJV", "YJLV"):
-        return _blocked(f"型号 {model} 不在表6-9口径（YJV/YJLV/YJY/YJLY 及 WDZ/ZR/NH 等前缀型）；其它型号需另行给定口径", inp)
-    elif m_raw != m:
+        return _blocked(f"型号 {model} 不在表6-9口径（YJV/YJLV/YJY/YJLY、WDZ/ZR/NH 前缀型及矿物绝缘 YTTW/BTTZ/BBTRZ 按 YJV 表）；其它型号需另行给定口径", inp)
+    elif m_raw != m and not mineral:
         notes.append(f"型号 {model} 按 {m} 表（前缀 WDZ/ZR/NH 等不改变表6-9口径）")
     ck = cores
     ck_s = str(ck).strip().replace("芯", "")
@@ -166,9 +171,15 @@ def yjv3_ampacity(section, laying="空气中", temp=None, material="铜芯", mod
             if str(val).strip() == "":
                 return _blocked(f"表6-9 该格为 —（截面{section}mm²/{mat}/{lay}），无数据", inp, notes)
             notes += ["表6-9 仅三芯；导体90℃", "原表土壤热阻系数列为—"]
+            coord = f"{ATLAS} 页6-9"
+            if mineral:
+                coord += f"（{model} 按 YJV 表）"
+            elif "YJY" in str(model).upper():
+                coord += "（YJY→YJV）"
             return _ok(_num(val), "A",
-                       f"{r['表号']} 页6-9 截面{_fmt_sec(section)}mm² {lay} {t}℃ {mat}" + ("(YJY→YJV)" if "YJY" in str(model).upper() else ""),
-                       inp, notes, f"{ATLAS} 页6-9")
+                       f"{r['表号']} 页6-9 截面{_fmt_sec(section)}mm² {lay} {t}℃ {mat}"
+                       + (f"（{model} 按 YJV 表）" if mineral else ("(YJY→YJV)" if "YJY" in str(model).upper() else "")),
+                       inp, notes, coord)
     return _blocked(f"表6-9 无此组合：截面{section}mm² / {lay} / {t}℃ / {mat}", inp, notes)
 
 
@@ -232,7 +243,7 @@ def ampacity_check(section, In, Ib=None, model="YJV", cores=3, material="铜芯"
         return {"status": "BLOCKED", "stage": "查表载流量", "reason": r1["reason"], "inputs": inputs,
                 "steps": [{"step": 1, "name": "查表载流量", "status": "BLOCKED", "reason": r1["reason"]}], "notes": r1.get("notes", [])}
     t = DEFAULTS["ambient_temp_C"] if temp is None else int(temp)
-    steps.append({"step": 1, "name": "查表载流量", "input": {"截面": section, "敷设": laying, "环境温度": t, "材质": material},
+    steps.append({"step": 1, "name": "查表载流量", "input": {"截面": section, "敷设": laying, "环境温度": t, "材质": material, "型号": model, "芯数": cores},
                   "coord": r1["coord"], "value": r1["value"], "unit": "A",
                   "notes": [f"环境温度来源：{ambient_source or ('默认35℃' if temp is None else '调用方给定')}"] + r1["notes"]})
     r2 = derate_factor(arrangement, circuits, conduit=conduit, outgoing_count=outgoing_count)
@@ -573,6 +584,15 @@ def self_test():
     chk("WDZ-BYJ 5芯16 单回路出线 → 系数1.0：Iz=76 PASS", r.get("verdict", "").startswith("PASS") and r["Iz"] == 76.0, f"{r.get('verdict')} Iz={r.get('Iz')}")
     r = wdz_byj_check(6, In=32, cores=5, conduit=True)
     chk("WDZ-BYJ 5芯6 管敷设 → 系数1.0：Iz=41 ≥ In32 PASS", r.get("verdict", "").startswith("PASS") and r["Iz"] == 41.0, f"{r.get('verdict')} Iz={r.get('Iz')}")
+    # 5c. 矿物绝缘电缆按 YJV 表查（使用者 2026-12-24 批复口径）
+    r = yjv3_ampacity(10, model="NW-YTTW-BT", cores=5)
+    chk("矿物绝缘 NW-YTTW-BT 5芯10mm² 按 YJV 表 = 72A", r["status"] == "OK" and r["value"] == 72
+        and any("矿物绝缘" in n and "按 YJV 表" in n for n in r["notes"]), str(r.get("value")))
+    r = ampacity_check(10, In=32, model="NW-YTTW-BT", cores="5芯", conduit=True)
+    chk("矿物绝缘 NW-YTTW-BT 校核链 5芯10 In32 管敷设 → Iz=72 PASS", r.get("verdict", "").startswith("PASS") and r["Iz"] == 72.0
+        and "按 YJV 表" in r["steps"][0]["coord"], f"{r.get('verdict')} Iz={r.get('Iz')} coord={r['steps'][0]['coord']}")
+    r = yjv3_ampacity(10, model="BTTZ", cores=3)
+    chk("矿物绝缘 BTTZ 3芯10mm² 按 YJV 表 = 72A", r["status"] == "OK" and r["value"] == 72)
     r = ampacity_check(400, In=100, model="YJV", cores=3, laying="空气中")
     chk("截面超表 BLOCKED", r["status"] == "BLOCKED")
     # 7. 住宅需要系数

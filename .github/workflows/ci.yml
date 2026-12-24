@@ -56,6 +56,7 @@ jobs:
           python scripts/validate_19dx101_tables.py
           python scripts/validate_19dx101_tables.py --self-test
           python scripts/lookup_19dx101.py --self-test
+          python scripts/lookup_conduit.py --self-test
           python scripts/lookup_19dx101.py wdz --section 16 --cores 5
           python scripts/panel_topology.py --self-test
 

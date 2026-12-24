@@ -90,7 +90,8 @@ REQUIRED_FILES = [
     "assets/证据-规范判断-模板.csv", "assets/证据索引-模板.csv",
     # 1.0.42 阶段 4 配电箱深度审查补缺口：19DX101-1 表库/查表/复核/拓扑/金标
     "scripts/lookup_19dx101.py", "scripts/validate_19dx101_tables.py",
-    "scripts/recalc_circuits_19dx101.py", "scripts/panel_topology.py",
+    "scripts/recalc_circuits_19dx101.py",
+    "scripts/lookup_conduit.py", "scripts/panel_topology.py",
     "references/19DX101-1查表与计算口径.md",
     "references/配电箱深度审查/05-错漏检查清单与拓扑.md",
     "references/data/19DX101-1/README.md", "references/data/19DX101-1/meta.json",
@@ -108,6 +109,8 @@ REQUIRED_FILES = [
     # 1.0.43 阶段 4 补表：表9.3-16 WDZ-BYJ 穿管载流量
     "references/data/19DX101-1/表9.3-16-电线穿管载流量及管径.csv",
     "references/data/19DX101-1/人工复核记录.csv",
+    "references/data/保护管选择-使用者整理版.csv",
+    "references/data/穿管.pdf",
     "benchmark/case-02-配电箱金标/答案集.csv",
     "benchmark/case-02-配电箱金标/说明.md",
     # 1.0.39 模块索引（逻辑分离，14 份模块说明）+ 双通道冲突清单模板

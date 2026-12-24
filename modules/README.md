@@ -67,6 +67,7 @@
 | `render_std.py` | shared/render-engine（阶段 3：整图/分图框/区域重叠 15% 渲染 + tiles_index） |
 | `evidence_split.py` | shared/evidence-engine（阶段 3：证据三分离 + 证据编号贯穿校验） |
 | `lookup_19dx101.py`、`validate_19dx101_tables.py`、`recalc_circuits_19dx101.py` | shared/calculation-engine（阶段 4：19DX101-1 查表/默认口径/表校验/真实回路复核） |
+| `lookup_conduit.py` | shared/calculation-engine（阶段 4：使用者整理版《穿管.pdf》保护管选择表最小管径校核，放大一级不判错） |
 | `panel_topology.py` | panel-deep-audit（阶段 4：上下级拓扑、断链/双上级/重复编号/环） |
 | `plan_legend.py`、`plan_mapping.py`、`plan_devices.py`、`plan_counts.py`、`plan_template_match.py` | drawing-coordination |
 | `extract_panel_circuits.py`、`check_panel_circuits.py`、`extract_panel_registry.py`、`check_panel_registry.py`、`panel_deep_audit.py` | panel-deep-audit |
