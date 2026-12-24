@@ -1095,9 +1095,12 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
         d = meta.get("defaults", {})
         mt = meta.get("missing_tables", [])
         miss_ids = {m.get("id") for m in mt}
-        rep.add("V", "meta.json 默认口径写死（35℃ / YJY 按 YJV / 多回路 0.72）且注明图纸另有规定以图纸为准",
+        rep.add("V", "meta.json 默认口径写死（35℃ / YJY 按 YJV / 未标管默认 0.72 / 管敷设或单回路线路按 1.0）且注明图纸另有规定以图纸为准",
                 d.get("ambient_temp_C") == 35 and d.get("yjy_maps_to_yjv") is True
-                and d.get("multicircuit_derate_default") == 0.72 and "以图纸为准" in json.dumps(d, ensure_ascii=False),
+                and d.get("multicircuit_derate_default") == 0.72
+                and "管敷设" in str(d.get("multicircuit_derate_rule", ""))
+                and "1.0" in str(d.get("multicircuit_derate_rule", ""))
+                and "以图纸为准" in json.dumps(d, ensure_ascii=False),
                 f"defaults={d}")
         rep.add("V", "缺表与缺截图如实登记（表6.34/6.35 6-29 补图未到达、表6-9 截图未落盘、表9.3-16 待确认）",
                 "T6.34_6.35_WIRE_CONDUIT" in miss_ids
@@ -1123,7 +1126,8 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
     rep.add("V", "查表边界写死（4/5/4+1 芯按三芯表 / BV 70℃ 与 WDZ-BYJ 90℃ 不混查 / WDZ-BYJ 芯数映射 / 缺表 BLOCKED）",
             all(k in lk for k in ("4+1", "芯按三芯表", "WDZ-BYJ 为 90℃绝缘，不得与 BV 70℃ 表混查",
                                   "WDZ_CORE_GROUP", "wdz_byj_ampacity", "wdz_byj_check",
-                                  "表6.34/表6.35", "BLOCKED")),
+                                  "表6.34/表6.35", "BLOCKED", "管敷设按1", "单回路出线不降容",
+                                  "outgoing_count")),
             loc="scripts/lookup_19dx101.py", fix="保留三芯/4·5·4+1 芯口径、70/90℃ 不混查、WDZ 芯数映射与缺表拦截")
     rep.add("V", "lookup_19dx101.py 新增表9.3-16 WDZ-BYJ 90℃ 穿管查表 + 芯数映射（3→二线 / 4→三线 / 5→四线）与自测",
             all(k in lk for k in ("表9.3-16", "每管二线靠墙", "每管三线靠墙", "每管四线靠墙",
@@ -1138,7 +1142,8 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
             loc="scripts/validate_19dx101_tables.py", fix="恢复表库校验脚本")
     rc = (root / "scripts/recalc_circuits_19dx101.py").read_text(encoding="utf-8")
     rep.add("V", "recalc_circuits_19dx101.py 逐回路复核留痕原因码且原判定不被静默覆盖（综合判定列）",
-            all(k in rc for k in ("REASON", "综合判定", "原因码", "建议补表", "默认口径", "argparse")),
+            all(k in rc for k in ("REASON", "综合判定", "原因码", "建议补表", "默认口径", "argparse",
+                                  "系数依据", "outgoing_count", "conduit")),
             loc="scripts/recalc_circuits_19dx101.py", fix="恢复真实回路复核脚本与综合判定列")
     tp = (root / "scripts/panel_topology.py").read_text(encoding="utf-8")
     rep.add("V", "panel_topology.py 上下级拓扑（边只来自回路去向、不猜连线；断链/双上级/重复编号/缺失编号列疑似待人工）",
@@ -1187,7 +1192,7 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
             all(k in mr for k in ("lookup_19dx101.py", "validate_19dx101_tables.py",
                                   "recalc_circuits_19dx101.py", "panel_topology.py"))
             and "19DX101" in d6 and "19DX101-1" in rdm
-            and "19DX101" in rm and "1.0.43" in rm,
+            and "19DX101" in rm and "1.0.44" in rm,
             loc="modules/README.md + references/00-导航.md + references/data/README.md + README.md",
             fix="回写阶段 4 脚本归属与能力行")
     rep.add("V", "两份阶段 4 参考文档写明九项错漏检查与查表口径（含不猜连线/金标未锁定不报准确率）",
@@ -1198,7 +1203,8 @@ def check_phase4_layer(root: Path, rep: Report) -> None:
             fix="九项错漏检查逐项列表并挂图号/回路号")
     rep.add("V", "查表口径文档写明默认口径、缺表拦截、4/5芯与WDZ映射及真实回路复核结论（不凭记忆补数）",
             all(k in doc_lk for k in ("35", "0.72", "YJY", "BLOCKED", "不猜", "表6.34", "桥架",
-                                      "表9.3-16", "每管二线", "每管四线", "4 芯/5 芯/4+1 芯", "88/117")),
+                                      "表9.3-16", "每管二线", "每管四线", "4 芯/5 芯/4+1 芯", "88/117",
+                                      "管敷设", "单回路出线")),
             loc="references/19DX101-1查表与计算口径.md", fix="补默认口径/缺表/纪律/表9.3-16 与重跑结果")
 
 

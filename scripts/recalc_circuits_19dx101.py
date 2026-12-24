@@ -10,7 +10,11 @@
     型号 YJY 按 YJV（WDZ/WDZC/WDZCN/ZR/NH 等前缀不改变表6-9口径）；敷设标注 CT/MR/WS（桥架/线槽/沿墙明敷）按「空气中」。
   - 电线：WDZ-BYJ 90℃ 穿管载流量查表9.3-16（B1）：**3 芯按「每管二线」、5 芯按「每管四线」**（4 芯按「每管三线」同原则；保护线不计带负荷根数）；
     四线列 150mm² 及以上与五线列原表无载流量 → BLOCKED 写明。
-  - 默认口径：环境 35℃、多回路降低系数 0.72（图纸注明回路数/排列时查表6.27）。
+  - 默认口径：环境 35℃；多回路降低系数（使用者 2026-12-24 补充）：
+      ① 图纸注明排列+回路数 → 查表6.27；
+      ② 标注管敷设（JDG/PC/SC/MT）→ 按 1.0；
+      ③ 该电箱只有 1 个出线回路 → 按 1.0；
+      ④ 未标管敷设 → 默认 0.72。
   - 校核链：Iz = 表载流量 × 系数；In ≤ Iz；Ib（无计算电流数据时标未验算）。
   - 判定改变必须给出查表坐标；BLOCKED 不写成「违反」；原 FAIL 不被静默改写。
 """
@@ -107,7 +111,22 @@ def _verdict_norm(v: str) -> str:
     return "PASS" if str(v).startswith("PASS") else ("FAIL" if v == "FAIL" else v)
 
 
-def recalc_row(r):
+def _box_outgoing_counts(rows):
+    """每个电箱的有效出线回路数（不含进线、不含原判定 N/A 的备用）。"""
+    from collections import Counter
+    cnt = Counter()
+    for r in rows:
+        rid = str(r.get("回路编号", "") or "")
+        use = str(r.get("回路用途", "") or "")
+        if "进线" in rid or "进线" in use:
+            continue
+        if str(r.get("判定", "") or "") == "N/A":
+            continue
+        cnt[(r.get("图号", ""), r.get("电箱编号", ""))] += 1
+    return cnt
+
+
+def recalc_row(r, outgoing_count=None):
     spec = r.get("线缆规格", "")
     reason, can_lookup, c = coverage(spec)
     old = r.get("判定", "")
@@ -129,7 +148,8 @@ def recalc_row(r):
 
     if can_lookup and c["kind"] == "wire":
         cnum = _core_num(c["cores"])
-        res = L.wdz_byj_check(section=c["section"], In=float(r.get("整定In_A") or 0), Ib=None, cores=cnum)
+        res = L.wdz_byj_check(section=c["section"], In=float(r.get("整定In_A") or 0), Ib=None, cores=cnum,
+                              conduit=bool(c["conduit"]), outgoing_count=outgoing_count)
         if res.get("status") == "BLOCKED":
             if "空白" in res.get("reason", "") or "原表" in res.get("reason", ""):
                 row.update({"原因码": "R8", "原因说明": res.get("reason", "")})
@@ -145,7 +165,8 @@ def recalc_row(r):
         if c["conduit"]:
             lay = "明敷的导管内"
         res = L.ampacity_check(section=c["section"], In=float(r.get("整定In_A") or 0), Ib=None,
-                               model=c["model"], cores=c["cores"], material="铜芯", laying=lay)
+                               model=c["model"], cores=c["cores"], material="铜芯", laying=lay,
+                               conduit=bool(c["conduit"]), outgoing_count=outgoing_count)
         if res.get("status") == "BLOCKED":
             if "敷设" in res.get("reason", ""):
                 row.update({"原因码": "R7", "原因说明": res.get("reason", "")})
@@ -187,6 +208,7 @@ def _fill_ok(row, res):
         "查表载流量_A": st[0].get("value", "") if st else "",
         "查表坐标": st[0].get("coord", "") if st else "",
         "多回路系数": st[1].get("value", "") if len(st) > 1 else "",
+        "系数依据": (st[1].get("coord", "") if len(st) > 1 else ""),
         "校正后Iz_A": res.get("Iz", ""),
         "原因码": "OK", "原因说明": REASON["OK"][0], "建议补表": "—",
     })
@@ -200,10 +222,11 @@ def main():
     outdir = Path(a.out); outdir.mkdir(parents=True, exist_ok=True)
     with open(a.circuits, encoding="utf-8-sig") as f:
         rows = list(csv.DictReader(f))
-    out_rows = [recalc_row(r) for r in rows]
+    counts = _box_outgoing_counts(rows)
+    out_rows = [recalc_row(r, outgoing_count=counts.get((r.get("图号", ""), r.get("电箱编号", "")))) for r in rows]
     cols = ["图号", "电箱编号", "回路编号", "回路用途", "开关", "整定In_A", "Ib_A", "线缆规格", "线缆型号",
             "芯数判定", "截面_mm2", "敷设标注", "穿管标注", "原判定", "原判定摘要", "查表方法", "本次校核", "综合判定",
-            "原因码", "原因说明", "查表载流量_A", "查表坐标", "多回路系数", "校正后Iz_A", "与旧校核差异", "建议补表"]
+            "原因码", "原因说明", "查表载流量_A", "查表坐标", "多回路系数", "系数依据", "校正后Iz_A", "与旧校核差异", "建议补表"]
     with (outdir / "载流量复核-逐回路.csv").open("w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=cols); w.writeheader()
         for r in out_rows:
@@ -218,7 +241,7 @@ def main():
     can = sum(1 for r in out_rows if r["原因码"] == "OK")
     non_na = sum(1 for r in out_rows if r["原判定"] != "N/A")
     tail_cols = ["图号", "电箱编号", "回路编号", "线缆规格", "整定In_A", "查表坐标", "查表载流量_A",
-                 "多回路系数", "校正后Iz_A", "本次校核", "原因码"]
+                 "多回路系数", "系数依据", "校正后Iz_A", "本次校核", "原因码"]
     with (outdir / "新判FAIL清单.csv").open("w", newline="", encoding="utf-8-sig") as f:
         w = csv.DictWriter(f, fieldnames=tail_cols); w.writeheader()
         for r in new_fail:
@@ -237,12 +260,14 @@ def main():
         "判定变化条数": len(changed), "新判PASS条数": len(new_pass), "新判FAIL条数": len(new_fail),
         "旧判定分布": dict(Counter(r["原判定"] for r in out_rows)),
         "综合判定分布": dict(new_verdict),
-        "默认口径": L.defaults(),
-        "结论": (f"117 条中 {can} 条可完成载流量查表并给出 In≤Iz 判定（占全部 {can/len(out_rows):.1%}，占非 N/A {can/non_na:.1%}）；"
+        "默认口径": dict(L.defaults(), 多回路系数规则="标注管敷设→1.0；电箱仅1个出线回路→1.0；未标管且多回路→默认0.72；图纸注明排列+回路数→查表6.27（使用者 2026-12-24 口径）"),
+        "系数分布": dict(Counter(str(r.get("多回路系数", "")) for r in out_rows)),
+        "结论": (f"{len(out_rows)} 条中 {can} 条可完成载流量查表并给出 In≤Iz 判定（占全部 {can/len(out_rows):.1%}，占非 N/A {can/non_na:.1%}）；"
                f"剩余不可算按原因：R3 矿物绝缘等 {by_reason.get('R3',0)}、R4 缺规格 {by_reason.get('R4',0)}、"
                f"R5 备用/进线 N/A {by_reason.get('R5',0)}、R8 原表空白 {by_reason.get('R8',0)}、其他 {by_reason.get('R1',0)+by_reason.get('R2',0)+by_reason.get('R7',0)}。"
                f"新判 PASS {len(new_pass)} 条、新判 FAIL {len(new_fail)} 条；原 FAIL 29 条保留并附载流量链结果。"
-               "注：Ib（计算电流）原清单全列为空，本次仅验 In≤Iz，Ib≤In 标未验算；电线穿管最小管径（表6.34/6.35）缺表，未做管径判定。"),
+               "注：多回路系数据使用者 2026-12-24 补充口径：标注管敷设按1.0、电箱仅1个出线回路按1.0、未标管多回路默认0.72；"
+               "Ib（计算电流）原清单全列为空，本次仅验 In≤Iz，Ib≤In 标未验算；电线穿管最小管径（表6.34/6.35）缺表，未做管径判定。"),
     }
     (outdir / "载流量复核-汇总.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({k: summary[k] for k in ("total", "能查表条数", "能算比例_占全部", "能算比例_占非N/A",

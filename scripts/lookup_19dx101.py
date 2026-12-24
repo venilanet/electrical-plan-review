@@ -173,11 +173,29 @@ def yjv3_ampacity(section, laying="空气中", temp=None, material="铜芯", mod
 
 
 # ---------------- 表6.27 降低系数 ----------------
-def derate_factor(arrangement=None, circuits=None):
-    inp = {"arrangement": arrangement, "circuits": circuits}
+def derate_factor(arrangement=None, circuits=None, conduit=None, outgoing_count=None):
+    """多回路降低系数（使用者 2026-12-24 补充口径）。
+
+    优先级：① 图纸注明排列方式+回路数 → 查表6.27；
+            ② 标注管敷设（JDG/PC/SC/MT）→ 1.0（按使用者口径）；
+            ③ 该电箱仅 1 个出线回路 → 1.0（单回路出线不降容）；
+            ④ 其余未标管 → 默认 0.72。
+    """
+    inp = {"arrangement": arrangement, "circuits": circuits, "conduit": conduit, "outgoing_count": outgoing_count}
     if arrangement is None or circuits is None or str(arrangement).strip() == "":
-        return _ok(DEFAULTS["multicircuit_derate"], "系数", "默认口径（未注明回路数/排列方式）", inp,
-                   ["未注明回路数与排列方式：按使用者默认口径取 0.72", "图纸注明回路数/排列时按表6.27查实际值"], "默认口径")
+        if conduit:
+            return _ok(1.0, "系数", "管敷设按1（使用者 2026-12-24 口径：标注管敷设不降容）", inp,
+                       ["回路标注穿管敷设（JDG/PC/SC/MT）：按使用者口径取 1.0", "未标管敷设的多回路默认 0.72"], "使用者口径-管敷设按1")
+        if outgoing_count is not None:
+            try:
+                oc = int(outgoing_count)
+            except Exception:
+                oc = None
+            if oc == 1:
+                return _ok(1.0, "系数", "单回路出线不降容（出线数量=1，使用者 2026-12-24 口径）", inp,
+                           ["该电箱仅 1 个出线回路：不构成多回路成束，取 1.0"], "使用者口径-单回路出线")
+        return _ok(DEFAULTS["multicircuit_derate"], "系数", "默认口径（未注明回路数/排列方式、未标管敷设）", inp,
+                   ["未注明回路数与排列方式且未标管敷设：按使用者默认口径取 0.72", "图纸注明回路数/排列时按表6.27查实际值"], "默认口径")
     arr = DERATE_ALIAS.get(str(arrangement).strip(), str(arrangement).strip())
     if arr not in DERATE_ARR:
         return _blocked(f"排列方式「{arrangement}」未列（表6.27 五种排列）", inp, ["可选：" + " / ".join(DERATE_ARR)])
@@ -202,10 +220,12 @@ def derate_factor(arrangement=None, circuits=None):
 
 # ---------------- 校核链 Ib ≤ In ≤ Iz ----------------
 def ampacity_check(section, In, Ib=None, model="YJV", cores=3, material="铜芯", laying="空气中",
-                   temp=None, ambient_source=None, arrangement=None, circuits=None):
+                   temp=None, ambient_source=None, arrangement=None, circuits=None,
+                   conduit=None, outgoing_count=None):
     """Iz = 表载流量(按环境温度列) × 多回路降低系数；判定 Ib ≤ In ≤ Iz。"""
     inputs = {"section": section, "In": In, "Ib": Ib, "model": model, "cores": cores, "material": material,
-              "laying": laying, "temp": temp, "arrangement": arrangement, "circuits": circuits}
+              "laying": laying, "temp": temp, "arrangement": arrangement, "circuits": circuits,
+              "conduit": conduit, "outgoing_count": outgoing_count}
     steps = []
     r1 = yjv3_ampacity(section, laying=laying, temp=temp, material=material, model=model, cores=cores)
     if r1["status"] != "OK":
@@ -215,11 +235,11 @@ def ampacity_check(section, In, Ib=None, model="YJV", cores=3, material="铜芯"
     steps.append({"step": 1, "name": "查表载流量", "input": {"截面": section, "敷设": laying, "环境温度": t, "材质": material},
                   "coord": r1["coord"], "value": r1["value"], "unit": "A",
                   "notes": [f"环境温度来源：{ambient_source or ('默认35℃' if temp is None else '调用方给定')}"] + r1["notes"]})
-    r2 = derate_factor(arrangement, circuits)
+    r2 = derate_factor(arrangement, circuits, conduit=conduit, outgoing_count=outgoing_count)
     if r2["status"] != "OK":
         return {"status": "BLOCKED", "stage": "多回路降低系数", "reason": r2["reason"], "inputs": inputs, "steps": steps + [{"step": 2, "name": "多回路降低系数", "status": "BLOCKED", "reason": r2["reason"]}]}
     k = r2["value"]
-    steps.append({"step": 2, "name": "多回路降低系数", "input": {"排列方式": arrangement, "回路数": circuits},
+    steps.append({"step": 2, "name": "多回路降低系数", "input": {"排列方式": arrangement, "回路数": circuits, "管敷设": conduit, "出线数量": outgoing_count},
                   "coord": r2["coord"], "value": k, "unit": "系数", "notes": r2["notes"]})
     iz = round(r1["value"] * k, 2)
     steps.append({"step": 3, "name": "校正后载流量", "formula": f"Iz = {r1['value']} × {k}", "value": iz, "unit": "A"})
@@ -293,10 +313,12 @@ def wdz_byj_ampacity(section, cores=3, temp=None):
     return _ok(_num(v), "A", coord, inp, notes, f"表9.3-16（图集/页码待确认）")
 
 
-def wdz_byj_check(section, In, Ib=None, cores=3, temp=None, arrangement=None, circuits=None):
+def wdz_byj_check(section, In, Ib=None, cores=3, temp=None, arrangement=None, circuits=None,
+                  conduit=None, outgoing_count=None):
     """WDZ-BYJ 穿管载流量校核链：Iz = 表9.3-16 载流量 × 多回路降低系数；Ib ≤ In ≤ Iz。"""
     inputs = {"section": section, "In": In, "Ib": Ib, "cores": cores, "temp": temp,
-              "arrangement": arrangement, "circuits": circuits}
+              "arrangement": arrangement, "circuits": circuits,
+              "conduit": conduit, "outgoing_count": outgoing_count}
     steps = []
     r1 = wdz_byj_ampacity(section, cores=cores, temp=temp)
     if r1["status"] != "OK":
@@ -306,11 +328,11 @@ def wdz_byj_check(section, In, Ib=None, cores=3, temp=None, arrangement=None, ci
     t = DEFAULTS["ambient_temp_C"] if temp is None else int(temp)
     steps.append({"step": 1, "name": "查表载流量", "input": {"截面": section, "芯数": cores, "环境温度": t},
                   "coord": r1["coord"], "value": r1["value"], "unit": "A", "notes": r1["notes"]})
-    r2 = derate_factor(arrangement, circuits)
+    r2 = derate_factor(arrangement, circuits, conduit=conduit, outgoing_count=outgoing_count)
     if r2["status"] != "OK":
         return {"status": "BLOCKED", "stage": "多回路降低系数", "reason": r2["reason"], "inputs": inputs, "steps": steps}
     k = r2["value"]
-    steps.append({"step": 2, "name": "多回路降低系数", "input": {"排列方式": arrangement, "回路数": circuits},
+    steps.append({"step": 2, "name": "多回路降低系数", "input": {"排列方式": arrangement, "回路数": circuits, "管敷设": conduit, "出线数量": outgoing_count},
                   "coord": r2["coord"], "value": k, "unit": "系数", "notes": r2["notes"]})
     iz = round(r1["value"] * k, 2)
     steps.append({"step": 3, "name": "校正后载流量", "formula": f"Iz = {r1['value']} × {k}", "value": iz, "unit": "A"})
@@ -505,6 +527,15 @@ def self_test():
     chk("成束空气中 16回路 = 0.41", r["status"] == "OK" and r["value"] == 0.41)
     r = derate_factor("成束空气中", 25)
     chk("成束空气中 25回路 BLOCKED", r["status"] == "BLOCKED")
+    # 5b. 使用者 2026-12-24 补充口径：管敷设按1 / 单回路出线按1 / 未标管默认0.72
+    r = derate_factor(conduit=True)
+    chk("管敷设 → 系数 1.0", r["status"] == "OK" and r["value"] == 1.0 and "管敷设" in r["coord"], str(r.get("coord")))
+    r = derate_factor(outgoing_count=1)
+    chk("单回路出线 → 系数 1.0", r["status"] == "OK" and r["value"] == 1.0 and "单回路" in r["coord"], str(r.get("coord")))
+    r = derate_factor(outgoing_count=4, conduit=False)
+    chk("未标管多回路出线 → 默认 0.72", r["status"] == "OK" and r["value"] == 0.72, str(r.get("value")))
+    r = derate_factor("单层直接固定在天花板下", 6, conduit=True)
+    chk("图纸注明排列/回路数优先于管敷设规则（6回路天花下=0.64）", r["status"] == "OK" and r["value"] == 0.64, str(r.get("value")))
     # 6. 校核链 PASS / FAIL
     r = ampacity_check(16, In=63, Ib=45, model="YJV", cores=3, laying="空气中", material="铜芯")
     # 表：16mm² 空气中 35℃ 铜芯 = 96A × 0.72 = 69.12 → 63 ≤ 69.12 PASS
@@ -536,6 +567,12 @@ def self_test():
     chk("WDZ-BYJ 校核链 In 80 > 69.12 → FAIL", r["verdict"] == "FAIL")
     r = wdz_byj_check(2.5, In=25, cores=3)
     chk("WDZ-BYJ 2.5mm² In25 > 30×0.72=21.6 → FAIL", r["verdict"] == "FAIL" and r["Iz"] == 21.6)
+    r = wdz_byj_check(16, In=63, Ib=45, cores=5, conduit=True)
+    chk("WDZ-BYJ 5芯16 管敷设 → 系数1.0：Iz=76 ≥ In63 PASS", r.get("verdict", "").startswith("PASS") and r["Iz"] == 76.0, f"{r.get('verdict')} Iz={r.get('Iz')} steps2={r.get('steps',[{}])[1].get('value')}")
+    r = wdz_byj_check(16, In=63, Ib=45, cores=5, outgoing_count=1)
+    chk("WDZ-BYJ 5芯16 单回路出线 → 系数1.0：Iz=76 PASS", r.get("verdict", "").startswith("PASS") and r["Iz"] == 76.0, f"{r.get('verdict')} Iz={r.get('Iz')}")
+    r = wdz_byj_check(6, In=32, cores=5, conduit=True)
+    chk("WDZ-BYJ 5芯6 管敷设 → 系数1.0：Iz=41 ≥ In32 PASS", r.get("verdict", "").startswith("PASS") and r["Iz"] == 41.0, f"{r.get('verdict')} Iz={r.get('Iz')}")
     r = ampacity_check(400, In=100, model="YJV", cores=3, laying="空气中")
     chk("截面超表 BLOCKED", r["status"] == "BLOCKED")
     # 7. 住宅需要系数
@@ -593,6 +630,7 @@ def main():
     p.add_argument("--Ib", type=float); p.add_argument("--model", default="YJV"); p.add_argument("--cores", type=int, default=3)
     p.add_argument("--laying", default="空气中"); p.add_argument("--temp", type=int); p.add_argument("--material", default="铜芯")
     p.add_argument("--arrangement"); p.add_argument("--circuits", type=int)
+    p.add_argument("--conduit", action="store_true"); p.add_argument("--outgoing-count", type=int)
     p = sub.add_parser("motor"); p.add_argument("--kw", required=True, type=float); p.add_argument("--yd", action="store_true")
     p = sub.add_parser("conduit"); p.add_argument("--group", required=True); p.add_argument("--section", required=True)
     p.add_argument("--pipe", default="SC"); p.add_argument("--bends", type=int, default=0); p.add_argument("--length", type=float)
@@ -614,7 +652,8 @@ def main():
     elif a.cmd == "derate":
         res = derate_factor(a.arrangement, a.circuits)
     elif a.cmd == "check":
-        res = ampacity_check(a.section, a.In, a.Ib, a.model, a.cores, a.material, a.laying, a.temp, None, a.arrangement, a.circuits)
+        res = ampacity_check(a.section, a.In, a.Ib, a.model, a.cores, a.material, a.laying, a.temp, None, a.arrangement, a.circuits,
+                             conduit=a.conduit, outgoing_count=a.outgoing_count)
     elif a.cmd == "motor":
         res = motor_wye_delta(a.kw) if a.yd else motor_direct(a.kw)
     elif a.cmd == "conduit":
